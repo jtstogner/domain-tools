@@ -6,6 +6,7 @@ pub mod ip_scan;
 pub mod monitor;
 pub mod network;
 pub mod pem;
+pub mod perf;
 pub mod ports;
 pub mod redirects;
 pub mod robots;

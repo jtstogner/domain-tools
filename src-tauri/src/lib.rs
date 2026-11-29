@@ -133,7 +133,9 @@ pub fn run() {
             commands::webhooks_save,
             commands::webhooks_delete,
             commands::webhooks_test,
-            commands::webhooks_dispatch
+            commands::webhooks_dispatch,
+            commands::run_performance_audit,
+            commands::get_performance_history
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

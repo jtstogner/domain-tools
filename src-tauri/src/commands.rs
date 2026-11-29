@@ -15,7 +15,7 @@ use crate::models::{
     QueryRequest, RedirectReport, RobotsFetchResult, SecurityReport, SeoAuditReport,
     SmtpDeliverabilityReport, StandaloneDnsblReport, TldAvailabilityReport, TlsReport,
     TracerouteReport, TyposquatReport, UptimeHistoryReport, WebhookDispatchResult, WebhookEndpoint,
-    WebhookEndpointInput,
+    WebhookEndpointInput, PerfHistoryPoint, PerformanceAuditReport,
 };
 
 #[tauri::command]
@@ -488,4 +488,32 @@ pub async fn webhooks_dispatch(
         severity.as_deref().unwrap_or("info"),
     )
     .await
+}
+
+#[tauri::command]
+pub async fn run_performance_audit(
+    state: State<'_, AnalyticsState>,
+    target: String,
+    include_pagespeed: Option<bool>,
+    pagespeed_api_key: Option<String>,
+) -> Result<PerformanceAuditReport, String> {
+    let report = crate::dns::perf::run_performance_audit(
+        &target,
+        include_pagespeed.unwrap_or(false),
+        pagespeed_api_key.as_deref(),
+    )
+    .await;
+    if report.error.is_none() {
+        let _ = state.db.insert_perf_history(&report);
+    }
+    Ok(report)
+}
+
+#[tauri::command]
+pub async fn get_performance_history(
+    state: State<'_, AnalyticsState>,
+    domain: String,
+    limit: Option<u32>,
+) -> Result<Vec<PerfHistoryPoint>, String> {
+    state.db.load_perf_history(&domain, limit.unwrap_or(20))
 }

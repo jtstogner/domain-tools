@@ -3,6 +3,7 @@ import type {
   DnsQueryReport,
   DnsTraceReport,
   IpDeepScanReport,
+  PerformanceAuditReport,
   ResolverResult,
   SecurityReport,
   SeoAuditReport,
@@ -20,6 +21,7 @@ export interface CachedSubResults {
   smtpProbe?: SmtpDeliverabilityReport;
   traceroute?: Record<string, TracerouteReport>;
   seo?: SeoAuditReport;
+  perf?: PerformanceAuditReport;
 }
 
 export interface CachedDomainEntry {

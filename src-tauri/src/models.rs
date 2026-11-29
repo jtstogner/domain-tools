@@ -863,6 +863,81 @@ pub struct WebhookDispatchResult {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PerfAssetSummary {
+    pub url: String,
+    /// "script" | "stylesheet" | "image" | "font" | "other"
+    pub kind: String,
+    pub size_bytes: Option<u64>,
+    pub content_encoding: Option<String>,
+    pub cache_control: Option<String>,
+    pub render_blocking: bool,
+    pub status_code: Option<u16>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CoreWebVitalsReport {
+    pub performance_score: Option<u8>,
+    pub accessibility_score: Option<u8>,
+    pub best_practices_score: Option<u8>,
+    pub seo_score: Option<u8>,
+    pub lcp_ms: Option<f64>,
+    pub cls: Option<f64>,
+    pub inp_ms: Option<f64>,
+    pub fcp_ms: Option<f64>,
+    pub ttfb_ms: Option<f64>,
+    pub tbt_ms: Option<f64>,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PerfFinding {
+    pub id: String,
+    /// "pass" | "info" | "warn" | "fail"
+    pub severity: String,
+    pub title: String,
+    pub detail: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PerfHistoryPoint {
+    pub id: i64,
+    pub domain: String,
+    pub checked_at: String,
+    pub ttfb_ms: u64,
+    pub html_bytes: u64,
+    pub total_sampled_bytes: u64,
+    pub score: u8,
+    pub pagespeed_score: Option<u8>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PerformanceAuditReport {
+    pub domain: String,
+    pub final_url: String,
+    pub status_code: Option<u16>,
+    pub ttfb_ms: u64,
+    pub total_fetch_ms: u64,
+    pub html_bytes: u64,
+    pub html_encoding: Option<String>,
+    pub cache_control: Option<String>,
+    pub http_version: String,
+    pub script_count: usize,
+    pub blocking_script_count: usize,
+    pub stylesheet_count: usize,
+    pub image_count: usize,
+    pub images_missing_dimensions: usize,
+    pub images_missing_lazy: usize,
+    pub font_count: usize,
+    pub total_sampled_asset_bytes: u64,
+    pub assets: Vec<PerfAssetSummary>,
+    pub pagespeed: Option<CoreWebVitalsReport>,
+    pub score: u8,
+    pub grade: String,
+    pub findings: Vec<PerfFinding>,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct QueryProgressEvent {
     pub stage: String,
     pub label: String,

@@ -244,6 +244,20 @@ impl AnalyticsDb {
                 created_at TEXT NOT NULL
             );
 
+            CREATE TABLE IF NOT EXISTS perf_history (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                domain TEXT NOT NULL,
+                checked_at TEXT NOT NULL,
+                ttfb_ms INTEGER NOT NULL,
+                html_bytes INTEGER NOT NULL,
+                total_sampled_bytes INTEGER NOT NULL,
+                score INTEGER NOT NULL,
+                pagespeed_score INTEGER
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_perf_history_domain
+                ON perf_history (domain, checked_at DESC);
+
             CREATE INDEX IF NOT EXISTS idx_profiles_prop_date
                 ON visitor_profiles (property_id, activity_date);
             CREATE INDEX IF NOT EXISTS idx_profiles_domain_date
@@ -1688,6 +1702,74 @@ impl AnalyticsDb {
         .map_err(|e| format!("Failed updating webhook status: {e}"))?;
         Ok(())
     }
+
+    pub fn insert_perf_history(
+        &self,
+        report: &crate::models::PerformanceAuditReport,
+    ) -> Result<(), String> {
+        let now = Utc::now().to_rfc3339();
+        let domain = crate::dns::normalize_domain(&report.domain)?;
+        let ps_score = report
+            .pagespeed
+            .as_ref()
+            .and_then(|ps| ps.performance_score)
+            .map(i64::from);
+        let conn = self.lock_conn()?;
+        conn.execute(
+            "INSERT INTO perf_history (domain, checked_at, ttfb_ms, html_bytes, total_sampled_bytes, score, pagespeed_score)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![
+                domain,
+                now,
+                report.ttfb_ms as i64,
+                report.html_bytes as i64,
+                report.total_sampled_asset_bytes as i64,
+                i64::from(report.score),
+                ps_score
+            ],
+        )
+        .map_err(|e| format!("Failed saving performance history: {e}"))?;
+        Ok(())
+    }
+
+    pub fn load_perf_history(
+        &self,
+        domain: &str,
+        limit: u32,
+    ) -> Result<Vec<crate::models::PerfHistoryPoint>, String> {
+        let domain = crate::dns::normalize_domain(domain)?;
+        let conn = self.lock_conn()?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT id, domain, checked_at, ttfb_ms, html_bytes, total_sampled_bytes, score, pagespeed_score
+                 FROM perf_history
+                 WHERE domain = ?1
+                 ORDER BY id DESC
+                 LIMIT ?2",
+            )
+            .map_err(|e| format!("Failed querying performance history: {e}"))?;
+        let rows = stmt
+            .query_map(params![domain, limit.max(1)], |row| {
+                let ps: Option<i64> = row.get(7)?;
+                Ok(crate::models::PerfHistoryPoint {
+                    id: row.get(0)?,
+                    domain: row.get(1)?,
+                    checked_at: row.get(2)?,
+                    ttfb_ms: row.get::<_, i64>(3)?.max(0) as u64,
+                    html_bytes: row.get::<_, i64>(4)?.max(0) as u64,
+                    total_sampled_bytes: row.get::<_, i64>(5)?.max(0) as u64,
+                    score: row.get::<_, i64>(6)?.clamp(0, 100) as u8,
+                    pagespeed_score: ps.map(|v| v.clamp(0, 100) as u8),
+                })
+            })
+            .map_err(|e| format!("Failed mapping performance history: {e}"))?;
+        let mut out = Vec::new();
+        for item in rows {
+            out.push(item.map_err(|e| format!("Row read error: {e}"))?);
+        }
+        out.reverse();
+        Ok(out)
+    }
 }
 
 #[cfg(test)]
@@ -1905,5 +1987,41 @@ mod tests {
 
         db.clear_uptime_history("example.com").unwrap();
         assert!(db.list_uptime_targets().unwrap().is_empty());
+    }
+
+    #[test]
+    fn test_perf_history_persistence() {
+        let db = AnalyticsDb::open_in_memory().unwrap();
+        let report = crate::models::PerformanceAuditReport {
+            domain: "EXAMPLE.COM".to_string(),
+            final_url: "https://example.com/".to_string(),
+            status_code: Some(200),
+            ttfb_ms: 145,
+            total_fetch_ms: 210,
+            html_bytes: 34_000,
+            html_encoding: Some("br".to_string()),
+            cache_control: Some("max-age=60".to_string()),
+            http_version: "HTTP/2.0".to_string(),
+            script_count: 2,
+            blocking_script_count: 0,
+            stylesheet_count: 1,
+            image_count: 3,
+            images_missing_dimensions: 0,
+            images_missing_lazy: 0,
+            font_count: 1,
+            total_sampled_asset_bytes: 180_000,
+            assets: vec![],
+            pagespeed: None,
+            score: 96,
+            grade: "A".to_string(),
+            findings: vec![],
+            error: None,
+        };
+        db.insert_perf_history(&report).unwrap();
+        let pts = db.load_perf_history("example.com", 10).unwrap();
+        assert_eq!(pts.len(), 1);
+        assert_eq!(pts[0].domain, "example.com");
+        assert_eq!(pts[0].score, 96);
+        assert_eq!(pts[0].ttfb_ms, 145);
     }
 }

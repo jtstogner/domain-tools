@@ -12,6 +12,7 @@ import {
   FileCode2,
   FileDiff,
   FileSearch,
+  Gauge,
   GitBranch,
   Globe2,
   HeartPulse,
@@ -51,6 +52,7 @@ import { HistorySidebar } from "./components/HistorySidebar";
 import { IpDeepScanPanel } from "./components/IpDeepScanPanel";
 import { LiveMonitorPanel } from "./components/LiveMonitorPanel";
 import { NetworkPanel } from "./components/NetworkPanel";
+import { PerformancePanel } from "./components/PerformancePanel";
 import { PortsPanel } from "./components/PortsPanel";
 import { PropagationView } from "./components/PropagationView";
 import { QueryBar, STANDARD_RECORD_TYPES } from "./components/QueryBar";
@@ -172,6 +174,7 @@ type ActiveTab =
   | "whois"
   | "website"
   | "seo"
+  | "performance"
   | "analytics"
   | "diff"
   | "zone";
@@ -2122,6 +2125,23 @@ export function App() {
                         </button>
                         <button
                           type="button"
+                          onClick={() => setActiveTab("performance")}
+                          className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition ${
+                            activeTab === "performance"
+                              ? "bg-sky-500/15 text-sky-700 ring-1 ring-sky-500/30 dark:text-sky-300"
+                              : "text-ink-muted hover:bg-surface-alt hover:text-ink"
+                          }`}
+                        >
+                          <Gauge className="h-3.5 w-3.5" />
+                          Perf
+                          {activeSubResults.perf && !activeSubResults.perf.error && (
+                            <span className="rounded-full bg-emerald-500/20 px-1.5 py-0.2 font-mono text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">
+                              {activeSubResults.perf.grade}
+                            </span>
+                          )}
+                        </button>
+                        <button
+                          type="button"
                           onClick={() => setActiveTab("analytics")}
                           className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition ${
                             activeTab === "analytics"
@@ -2596,6 +2616,21 @@ export function App() {
                             seo: seoRes,
                           }));
                           void saveCachedSubResult(report.domain, "seo", seoRes);
+                        }}
+                        onNotify={notify}
+                      />
+                    )}
+
+                    {activeTab === "performance" && (
+                      <PerformancePanel
+                        domain={report.domain}
+                        initialReport={activeSubResults.perf}
+                        onResult={(perfRes) => {
+                          setActiveSubResults((prev) => ({
+                            ...prev,
+                            perf: perfRes,
+                          }));
+                          void saveCachedSubResult(report.domain, "perf", perfRes);
                         }}
                         onNotify={notify}
                       />

@@ -10,6 +10,8 @@ import type {
   MonitorProbeRequest,
   MonitorProbeResult,
   PemDecodeReport,
+  PerfHistoryPoint,
+  PerformanceAuditReport,
   PortScanReport,
   QueryRequest,
   RedirectReport,
@@ -219,6 +221,28 @@ export async function webhooksDispatch(
     title,
     body,
     severity,
+  });
+}
+
+export async function runPerformanceAudit(
+  target: string,
+  includePagespeed = false,
+  pagespeedApiKey?: string
+): Promise<PerformanceAuditReport> {
+  return invoke<PerformanceAuditReport>("run_performance_audit", {
+    target,
+    includePagespeed,
+    pagespeedApiKey: pagespeedApiKey?.trim() || null,
+  });
+}
+
+export async function getPerformanceHistory(
+  domain: string,
+  limit = 20
+): Promise<PerfHistoryPoint[]> {
+  return invoke<PerfHistoryPoint[]>("get_performance_history", {
+    domain,
+    limit,
   });
 }
 

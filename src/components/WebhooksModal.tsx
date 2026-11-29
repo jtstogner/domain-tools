@@ -187,7 +187,7 @@ export function WebhooksModal({ onClose, onNotify }: WebhooksModalProps) {
         );
       } else {
         onNotify(
-          `Test failed for ${ep.name}: ${res.error ?? `HTTP ${res.status_code}`}`,
+          `Test failed for ${ep.name}: ${res.message || `HTTP ${res.status_code}`}`,
         );
       }
     } catch (err) {

@@ -1133,10 +1133,78 @@ export interface WebhookEndpoint {
 }
 
 export interface WebhookDispatchResult {
-  endpoint_id: number;
-  endpoint_name: string;
+  id: number;
+  name: string;
   provider: string;
   ok: boolean;
   status_code: number | null;
+  message: string;
+}
+
+export interface PerfAssetSummary {
+  url: string;
+  kind: "script" | "stylesheet" | "image" | "font" | "other" | string;
+  size_bytes: number | null;
+  content_encoding: string | null;
+  cache_control: string | null;
+  render_blocking: boolean;
+  status_code: number | null;
+}
+
+export interface CoreWebVitalsReport {
+  performance_score: number | null;
+  accessibility_score: number | null;
+  best_practices_score: number | null;
+  seo_score: number | null;
+  lcp_ms: number | null;
+  cls: number | null;
+  inp_ms: number | null;
+  fcp_ms: number | null;
+  ttfb_ms: number | null;
+  tbt_ms: number | null;
+  error: string | null;
+}
+
+export interface PerfFinding {
+  id: string;
+  severity: "pass" | "info" | "warn" | "fail" | string;
+  title: string;
+  detail: string;
+}
+
+export interface PerfHistoryPoint {
+  id: number;
+  domain: string;
+  checked_at: string;
+  ttfb_ms: number;
+  html_bytes: number;
+  total_sampled_bytes: number;
+  score: number;
+  pagespeed_score: number | null;
+}
+
+export interface PerformanceAuditReport {
+  domain: string;
+  final_url: string;
+  status_code: number | null;
+  ttfb_ms: number;
+  total_fetch_ms: number;
+  html_bytes: number;
+  html_encoding: string | null;
+  cache_control: string | null;
+  http_version: string;
+  script_count: number;
+  blocking_script_count: number;
+  stylesheet_count: number;
+  image_count: number;
+  images_missing_dimensions: number;
+  images_missing_lazy: number;
+  font_count: number;
+  total_sampled_asset_bytes: number;
+  assets: PerfAssetSummary[];
+  pagespeed: CoreWebVitalsReport | null;
+  score: number;
+  grade: string;
+  findings: PerfFinding[];
   error: string | null;
 }
