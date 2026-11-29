@@ -26,6 +26,7 @@ import {
   Radio,
   RefreshCw,
   Route,
+  SearchCheck,
   Server,
   Shield,
   ShieldAlert,
@@ -58,6 +59,7 @@ import {
 import { RecordsTable } from "./components/RecordsTable";
 import { RedirectsPanel } from "./components/RedirectsPanel";
 import { SecurityPanel } from "./components/SecurityPanel";
+import { SeoPanel } from "./components/SeoPanel";
 import { SubdomainsPanel } from "./components/SubdomainsPanel";
 import { TlsPanel } from "./components/TlsPanel";
 import { TyposquatPanel } from "./components/TyposquatPanel";
@@ -162,6 +164,7 @@ type ActiveTab =
   | "ports"
   | "whois"
   | "website"
+  | "seo"
   | "analytics"
   | "diff"
   | "zone";
@@ -2004,6 +2007,23 @@ export function App() {
                         </button>
                         <button
                           type="button"
+                          onClick={() => setActiveTab("seo")}
+                          className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition ${
+                            activeTab === "seo"
+                              ? "bg-sky-500/15 text-sky-700 ring-1 ring-sky-500/30 dark:text-sky-300"
+                              : "text-ink-muted hover:bg-surface-alt hover:text-ink"
+                          }`}
+                        >
+                          <SearchCheck className="h-3.5 w-3.5" />
+                          SEO &amp; Social
+                          {activeSubResults.seo && !activeSubResults.seo.error && (
+                            <span className="rounded-full bg-violet-500/20 px-1.5 py-0.2 font-mono text-[10px] font-semibold text-violet-700 dark:text-violet-300">
+                              {activeSubResults.seo.grade}
+                            </span>
+                          )}
+                        </button>
+                        <button
+                          type="button"
                           onClick={() => setActiveTab("analytics")}
                           className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition ${
                             activeTab === "analytics"
@@ -2467,6 +2487,21 @@ export function App() {
                           </button>
                         </div>
                       ))}
+
+                    {activeTab === "seo" && (
+                      <SeoPanel
+                        domain={report.domain}
+                        initialReport={activeSubResults.seo}
+                        onResult={(seoRes) => {
+                          setActiveSubResults((prev) => ({
+                            ...prev,
+                            seo: seoRes,
+                          }));
+                          void saveCachedSubResult(report.domain, "seo", seoRes);
+                        }}
+                        onNotify={notify}
+                      />
+                    )}
 
                     {activeTab === "analytics" && (
                       <AnalyticsPanel

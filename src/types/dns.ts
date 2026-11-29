@@ -1002,3 +1002,74 @@ export interface IpDeepScanReport {
   associated_hosts: IpAssociatedHost[];
   warnings: string[];
 }
+
+export interface SeoMetaTag {
+  name: string;
+  content: string;
+}
+
+export interface SeoHreflangItem {
+  lang: string;
+  url: string;
+}
+
+export interface SeoJsonLdBlock {
+  valid: boolean;
+  schema_type: string | null;
+  raw_preview: string;
+  error: string | null;
+}
+
+export interface SeoSitemapEntry {
+  url: string;
+  http_status: number | null;
+}
+
+export interface SeoFinding {
+  severity: "pass" | "warn" | "fail" | "info" | string;
+  category: string;
+  title: string;
+  detail: string;
+}
+
+export interface SeoAuditReport {
+  domain: string;
+  final_url: string;
+  http_status: number | null;
+  latency_ms: number;
+  title: string | null;
+  title_length: number;
+  description: string | null;
+  description_length: number;
+  canonical_url: string | null;
+  robots_meta: string | null;
+  viewport: string | null;
+  html_lang: string | null;
+  favicon_url: string | null;
+  og_title: string | null;
+  og_description: string | null;
+  og_image: string | null;
+  og_url: string | null;
+  og_type: string | null;
+  og_site_name: string | null;
+  twitter_card: string | null;
+  twitter_title: string | null;
+  twitter_description: string | null;
+  twitter_image: string | null;
+  twitter_site: string | null;
+  h1_texts: string[];
+  h2_count: number;
+  total_images: number;
+  missing_alt_count: number;
+  hreflangs: SeoHreflangItem[];
+  json_ld_blocks: SeoJsonLdBlock[];
+  meta_tags: SeoMetaTag[];
+  sitemap_url: string | null;
+  sitemap_found: boolean;
+  sitemap_url_count: number;
+  sitemap_samples: SeoSitemapEntry[];
+  score: number;
+  grade: string;
+  findings: SeoFinding[];
+  error: string | null;
+}

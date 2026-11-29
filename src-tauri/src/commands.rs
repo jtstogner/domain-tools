@@ -10,8 +10,9 @@ use crate::dns;
 use crate::models::{
     BulkDomainResult, CtHistoryReport, DnsOnlyResult, DnsQueryReport, DnsTraceReport,
     IpDeepScanReport, MonitorProbeRequest, MonitorProbeResult, PemDecodeReport, PortScanReport,
-    QueryRequest, RedirectReport, RobotsFetchResult, SecurityReport, SmtpDeliverabilityReport,
-    StandaloneDnsblReport, TldAvailabilityReport, TlsReport, TracerouteReport, TyposquatReport,
+    QueryRequest, RedirectReport, RobotsFetchResult, SecurityReport, SeoAuditReport,
+    SmtpDeliverabilityReport, StandaloneDnsblReport, TldAvailabilityReport, TlsReport,
+    TracerouteReport, TyposquatReport,
 };
 
 #[tauri::command]
@@ -152,6 +153,11 @@ pub async fn deep_scan_ip(
         let _ = app.emit("ip-scan-progress", &evt);
     })
     .await
+}
+
+#[tauri::command]
+pub async fn inspect_seo(target: String) -> Result<SeoAuditReport, String> {
+    dns::seo::inspect_seo(&target).await
 }
 
 #[tauri::command]

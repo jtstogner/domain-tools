@@ -1088,3 +1088,81 @@ pub struct IpDeepScanReport {
     pub associated_hosts: Vec<IpAssociatedHost>,
     pub warnings: Vec<String>,
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SeoMetaTag {
+    pub name: String,
+    pub content: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SeoHreflangItem {
+    pub lang: String,
+    pub url: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SeoJsonLdBlock {
+    pub valid: bool,
+    pub schema_type: Option<String>,
+    pub raw_preview: String,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SeoSitemapEntry {
+    pub url: String,
+    pub http_status: Option<u16>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SeoFinding {
+    /// "pass" | "warn" | "fail" | "info"
+    pub severity: String,
+    pub category: String,
+    pub title: String,
+    pub detail: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SeoAuditReport {
+    pub domain: String,
+    pub final_url: String,
+    pub http_status: Option<u16>,
+    pub latency_ms: u64,
+    pub title: Option<String>,
+    pub title_length: usize,
+    pub description: Option<String>,
+    pub description_length: usize,
+    pub canonical_url: Option<String>,
+    pub robots_meta: Option<String>,
+    pub viewport: Option<String>,
+    pub html_lang: Option<String>,
+    pub favicon_url: Option<String>,
+    pub og_title: Option<String>,
+    pub og_description: Option<String>,
+    pub og_image: Option<String>,
+    pub og_url: Option<String>,
+    pub og_type: Option<String>,
+    pub og_site_name: Option<String>,
+    pub twitter_card: Option<String>,
+    pub twitter_title: Option<String>,
+    pub twitter_description: Option<String>,
+    pub twitter_image: Option<String>,
+    pub twitter_site: Option<String>,
+    pub h1_texts: Vec<String>,
+    pub h2_count: usize,
+    pub total_images: usize,
+    pub missing_alt_count: usize,
+    pub hreflangs: Vec<SeoHreflangItem>,
+    pub json_ld_blocks: Vec<SeoJsonLdBlock>,
+    pub meta_tags: Vec<SeoMetaTag>,
+    pub sitemap_url: Option<String>,
+    pub sitemap_found: bool,
+    pub sitemap_url_count: usize,
+    pub sitemap_samples: Vec<SeoSitemapEntry>,
+    pub score: u8,
+    pub grade: String,
+    pub findings: Vec<SeoFinding>,
+    pub error: Option<String>,
+}

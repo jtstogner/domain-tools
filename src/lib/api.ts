@@ -15,6 +15,7 @@ import type {
   RedirectReport,
   RobotsFetchResult,
   SecurityReport,
+  SeoAuditReport,
   SmtpDeliverabilityReport,
   StandaloneDnsblReport,
   TldAvailabilityReport,
@@ -149,6 +150,10 @@ export async function deepScanIp(
     target,
     customPorts: customPorts && customPorts.length > 0 ? customPorts : null,
   });
+}
+
+export async function inspectSeo(target: string): Promise<SeoAuditReport> {
+  return invoke<SeoAuditReport>("inspect_seo", { target });
 }
 
 export async function saveExport(

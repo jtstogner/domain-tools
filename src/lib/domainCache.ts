@@ -5,6 +5,7 @@ import type {
   IpDeepScanReport,
   ResolverResult,
   SecurityReport,
+  SeoAuditReport,
   SmtpDeliverabilityReport,
   TracerouteReport,
   TyposquatReport,
@@ -18,6 +19,7 @@ export interface CachedSubResults {
   ctHistory?: CtHistoryReport;
   smtpProbe?: SmtpDeliverabilityReport;
   traceroute?: Record<string, TracerouteReport>;
+  seo?: SeoAuditReport;
 }
 
 export interface CachedDomainEntry {

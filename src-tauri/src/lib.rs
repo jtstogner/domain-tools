@@ -39,6 +39,7 @@ pub fn run() {
             commands::fetch_robots_txt,
             commands::decode_pem,
             commands::deep_scan_ip,
+            commands::inspect_seo,
             commands::analytics_list_domains,
             commands::analytics_save_domain,
             commands::analytics_delete_domain,

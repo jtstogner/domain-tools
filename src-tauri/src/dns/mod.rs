@@ -10,6 +10,7 @@ pub mod ports;
 pub mod redirects;
 pub mod robots;
 pub mod security;
+pub mod seo;
 pub mod subdomains;
 pub mod tld;
 pub mod tls;
