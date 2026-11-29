@@ -2,6 +2,7 @@ pub mod auth;
 pub mod db;
 pub mod ga4;
 pub mod geocoder;
+pub mod gsc;
 pub mod models;
 
 use std::collections::HashMap;

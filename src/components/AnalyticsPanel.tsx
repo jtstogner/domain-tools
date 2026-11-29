@@ -59,8 +59,9 @@ import type {
   AnalyticsVisitorProfile,
 } from "../types/analytics";
 import { AnalyticsGeoMap } from "./AnalyticsGeoMap";
+import { SearchConsoleTab } from "./SearchConsoleTab";
 
-type AnalyticsSubTab = "live" | "daily" | "alerts" | "settings";
+type AnalyticsSubTab = "live" | "daily" | "gsc" | "alerts" | "settings";
 type VisitorFilter = "all" | "live" | "new" | "returning";
 type DailyViewMode = "visitors" | "pages";
 
@@ -736,6 +737,7 @@ export function AnalyticsPanel({
               [
                 ["live", "Live & Map", Activity],
                 ["daily", "Daily Activity", Users],
+                ["gsc", "Search Console", Search],
                 ["alerts", "Alerts & Flagged Pages", Bell],
                 ["settings", "Settings & Auth JSON", Settings],
               ] as const
@@ -1457,6 +1459,13 @@ export function AnalyticsPanel({
             </div>
           )}
         </div>
+      )}
+
+      {/* ================================================================ */}
+      {/* TAB 2.5: GOOGLE SEARCH CONSOLE                                    */}
+      {/* ================================================================ */}
+      {subTab === "gsc" && activeConfig && (
+        <SearchConsoleTab config={activeConfig} onNotify={onNotify} />
       )}
 
       {/* ================================================================ */}

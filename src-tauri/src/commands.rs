@@ -5,9 +5,9 @@ use tauri::{Emitter, State};
 use crate::analytics::models::{
     AnalyticsAlertRecord, AnalyticsConnectionTestResult, AnalyticsDailyActivityResponse,
     AnalyticsDomainConfigInput, AnalyticsDomainConfigSummary, AnalyticsDomainSyncStatus,
-    AnalyticsPollResult, AnalyticsRealtimeSnapshot,
+    AnalyticsPollResult, AnalyticsRealtimeSnapshot, GscReport,
 };
-use crate::analytics::{ga4, AnalyticsState};
+use crate::analytics::{ga4, gsc, AnalyticsState};
 use crate::dns;
 use crate::models::{
     BulkDomainResult, CtHistoryReport, DnsOnlyResult, DnsQueryReport, DnsTraceReport,
@@ -369,4 +369,33 @@ pub async fn analytics_get_cached_snapshot(
     domain: String,
 ) -> Result<Option<AnalyticsRealtimeSnapshot>, String> {
     state.db.load_snapshot_cache(&domain)
+}
+
+#[tauri::command]
+pub async fn analytics_fetch_gsc_report(
+    state: State<'_, AnalyticsState>,
+    domain: String,
+    days: Option<u32>,
+    site_url_override: Option<String>,
+    force_refresh: Option<bool>,
+) -> Result<GscReport, String> {
+    let record = state.db.get_domain_record(&domain)?;
+    gsc::fetch_gsc_report(
+        &state.http,
+        &state.db,
+        &record,
+        days.unwrap_or(28),
+        site_url_override.as_deref(),
+        force_refresh.unwrap_or(false),
+    )
+    .await
+}
+
+#[tauri::command]
+pub async fn analytics_save_gsc_site_url(
+    state: State<'_, AnalyticsState>,
+    domain: String,
+    site_url: Option<String>,
+) -> Result<(), String> {
+    state.db.set_gsc_site_url(&domain, site_url.as_deref())
 }

@@ -122,7 +122,9 @@ pub fn run() {
             commands::analytics_set_flagged_pages,
             commands::analytics_list_alerts,
             commands::analytics_clear_alerts,
-            commands::analytics_get_cached_snapshot
+            commands::analytics_get_cached_snapshot,
+            commands::analytics_fetch_gsc_report,
+            commands::analytics_save_gsc_site_url
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

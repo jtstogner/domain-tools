@@ -21,6 +21,7 @@ export interface AnalyticsDomainConfigSummary {
   daily_sync_minutes: number;
   sound_alerts: boolean;
   flagged_pages: string[];
+  gsc_site_url: string | null;
   last_realtime_sync_at: string | null;
   last_daily_sync_at: string | null;
   last_error: string | null;
@@ -174,3 +175,54 @@ export type AnalyticsDateRange =
   | "7daysAgo"
   | "30daysAgo"
   | "all";
+
+export interface GscQueryRow {
+  query: string;
+  clicks: number;
+  impressions: number;
+  ctr: number;
+  position: number;
+}
+
+export interface GscPageRow {
+  page: string;
+  clicks: number;
+  impressions: number;
+  ctr: number;
+  position: number;
+}
+
+export interface GscDailyPoint {
+  date: string;
+  clicks: number;
+  impressions: number;
+  ctr: number;
+  position: number;
+}
+
+export interface GscSitemapInfo {
+  path: string;
+  last_submitted: string | null;
+  last_downloaded: string | null;
+  is_pending: boolean;
+  errors: number;
+  warnings: number;
+}
+
+export interface GscReport {
+  domain: string;
+  site_url: string;
+  start_date: string;
+  end_date: string;
+  total_clicks: number;
+  total_impressions: number;
+  avg_ctr: number;
+  avg_position: number;
+  top_queries: GscQueryRow[];
+  top_pages: GscPageRow[];
+  daily: GscDailyPoint[];
+  sitemaps: GscSitemapInfo[];
+  fetched_at: string;
+  from_cache: boolean;
+  warning: string | null;
+}

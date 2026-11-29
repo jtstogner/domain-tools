@@ -12,7 +12,7 @@ use super::ga4::format_ga_minute;
 use super::models::{
     AnalyticsAlertRecord, AnalyticsDailySummaryRow, AnalyticsDomainConfigInput,
     AnalyticsDomainConfigSummary, AnalyticsDomainRecord, AnalyticsRealtimeSnapshot,
-    AnalyticsVisitorProfile, AnalyticsVisitorStep,
+    AnalyticsVisitorProfile, AnalyticsVisitorStep, GscReport,
 };
 
 pub struct AnalyticsDb {
@@ -204,6 +204,14 @@ impl AnalyticsDb {
                 updated_at TEXT NOT NULL
             );
 
+            CREATE TABLE IF NOT EXISTS gsc_cache (
+                domain TEXT PRIMARY KEY,
+                site_url TEXT NOT NULL,
+                days INTEGER NOT NULL,
+                report_json TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
+
             CREATE INDEX IF NOT EXISTS idx_profiles_prop_date
                 ON visitor_profiles (property_id, activity_date);
             CREATE INDEX IF NOT EXISTS idx_profiles_domain_date
@@ -215,6 +223,8 @@ impl AnalyticsDb {
             "#,
         )
         .map_err(|e| format!("Failed initializing analytics database schema: {e}"))?;
+
+        let _ = conn.execute("ALTER TABLE ga_domains ADD COLUMN gsc_site_url TEXT", []);
         Ok(())
     }
 
@@ -244,7 +254,8 @@ impl AnalyticsDb {
                 r#"
                 SELECT domain, property_id, display_name, credentials_json, client_email, project_id,
                        enabled, poll_interval_seconds, daily_sync_minutes, sound_alerts,
-                       last_realtime_sync_at, last_daily_sync_at, last_error, created_at, updated_at
+                       last_realtime_sync_at, last_daily_sync_at, last_error, created_at, updated_at,
+                       gsc_site_url
                 FROM ga_domains
                 ORDER BY LOWER(domain) ASC
                 "#,
@@ -268,6 +279,7 @@ impl AnalyticsDb {
                     daily_sync_minutes: row.get::<_, i64>(8)?.clamp(1, 1440) as u32,
                     sound_alerts: row.get::<_, i64>(9)? != 0,
                     flagged_pages: flagged,
+                    gsc_site_url: row.get(15)?,
                     last_realtime_sync_at: row.get(10)?,
                     last_daily_sync_at: row.get(11)?,
                     last_error: row.get(12)?,
@@ -294,7 +306,8 @@ impl AnalyticsDb {
                 r#"
                 SELECT domain, property_id, display_name, credentials_json, client_email, project_id,
                        enabled, poll_interval_seconds, daily_sync_minutes, sound_alerts,
-                       last_realtime_sync_at, last_daily_sync_at, last_error, created_at, updated_at
+                       last_realtime_sync_at, last_daily_sync_at, last_error, created_at, updated_at,
+                       gsc_site_url
                 FROM ga_domains
                 WHERE domain = ?1
                 "#,
@@ -316,6 +329,7 @@ impl AnalyticsDb {
                             daily_sync_minutes: row.get::<_, i64>(8)?.clamp(1, 1440) as u32,
                             sound_alerts: row.get::<_, i64>(9)? != 0,
                             flagged_pages: flagged,
+                            gsc_site_url: row.get(15)?,
                             last_realtime_sync_at: row.get(10)?,
                             last_daily_sync_at: row.get(11)?,
                             last_error: row.get(12)?,
@@ -1242,6 +1256,73 @@ impl AnalyticsDb {
             return Some((now_naive - ndt).num_minutes());
         }
         None
+    }
+
+    pub fn set_gsc_site_url(&self, domain: &str, site_url: Option<&str>) -> Result<(), String> {
+        let norm = crate::dns::normalize_domain(domain)?;
+        let clean = site_url.map(str::trim).filter(|s| !s.is_empty());
+        let conn = self.lock_conn()?;
+        conn.execute(
+            "UPDATE ga_domains SET gsc_site_url = ?2 WHERE domain = ?1",
+            params![norm, clean],
+        )
+        .map_err(|e| format!("Failed updating gsc_site_url: {e}"))?;
+        Ok(())
+    }
+
+    pub fn save_gsc_cache(
+        &self,
+        domain: &str,
+        site_url: &str,
+        days: u32,
+        report: &GscReport,
+    ) -> Result<(), String> {
+        let json = serde_json::to_string(report)
+            .map_err(|e| format!("Failed serializing GSC report: {e}"))?;
+        let now = Utc::now().to_rfc3339();
+        let conn = self.lock_conn()?;
+        conn.execute(
+            r#"
+            INSERT INTO gsc_cache (domain, site_url, days, report_json, updated_at)
+            VALUES (?1, ?2, ?3, ?4, ?5)
+            ON CONFLICT(domain) DO UPDATE SET
+                site_url = excluded.site_url,
+                days = excluded.days,
+                report_json = excluded.report_json,
+                updated_at = excluded.updated_at
+            "#,
+            params![domain, site_url, days as i64, json, now],
+        )
+        .map_err(|e| format!("Failed saving GSC cache: {e}"))?;
+        Ok(())
+    }
+
+    pub fn load_gsc_cache(&self, domain: &str, days: u32) -> Result<Option<GscReport>, String> {
+        let norm = crate::dns::normalize_domain(domain)?;
+        let conn = self.lock_conn()?;
+        let row: Option<(String, i64, String)> = conn
+            .query_row(
+                "SELECT report_json, days, updated_at FROM gsc_cache WHERE domain = ?1",
+                params![norm],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .optional()
+            .map_err(|e| format!("Failed loading GSC cache: {e}"))?;
+
+        let Some((json, cached_days, updated_at)) = row else {
+            return Ok(None);
+        };
+        if cached_days != days as i64 {
+            return Ok(None);
+        }
+        // Expire cache after 60 minutes for normal auto-loading
+        if Self::minutes_since_iso(&updated_at).is_some_and(|m| m > 60) {
+            return Ok(None);
+        }
+        let mut rep: GscReport = serde_json::from_str(&json)
+            .map_err(|e| format!("Failed deserializing GSC cache: {e}"))?;
+        rep.from_cache = true;
+        Ok(Some(rep))
     }
 }
 

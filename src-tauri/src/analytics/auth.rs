@@ -11,7 +11,8 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 const DEFAULT_TOKEN_URI: &str = "https://oauth2.googleapis.com/token";
-const ANALYTICS_READONLY_SCOPE: &str = "https://www.googleapis.com/auth/analytics.readonly";
+pub const ANALYTICS_READONLY_SCOPE: &str = "https://www.googleapis.com/auth/analytics.readonly";
+pub const GSC_READONLY_SCOPE: &str = "https://www.googleapis.com/auth/webmasters.readonly";
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct ServiceAccountKey {
@@ -174,8 +175,12 @@ pub fn pem_pkcs8_to_der(pem: &str) -> Result<Vec<u8>, String> {
         .map_err(|e| format!("Failed to base64-decode PEM private key: {e}"))
 }
 
-/// Build and sign an RS256 OAuth2 JWT assertion for the given Service Account key.
-pub fn build_signed_jwt(key: &ServiceAccountKey, now_epoch: i64) -> Result<String, String> {
+/// Build and sign an RS256 OAuth2 JWT assertion for the given Service Account key and scope.
+pub fn build_signed_jwt_with_scope(
+    key: &ServiceAccountKey,
+    now_epoch: i64,
+    scope: &str,
+) -> Result<String, String> {
     let header_json = serde_json::to_string(&JwtHeader {
         alg: "RS256",
         typ: "JWT",
@@ -184,7 +189,7 @@ pub fn build_signed_jwt(key: &ServiceAccountKey, now_epoch: i64) -> Result<Strin
 
     let claims_json = serde_json::to_string(&JwtClaims {
         iss: key.client_email.trim(),
-        scope: ANALYTICS_READONLY_SCOPE,
+        scope,
         aud: key.effective_token_uri(),
         iat: now_epoch,
         exp: now_epoch + 3600,
@@ -209,13 +214,19 @@ pub fn build_signed_jwt(key: &ServiceAccountKey, now_epoch: i64) -> Result<Strin
     Ok(format!("{signing_input}.{encoded_sig}"))
 }
 
-/// Exchange a signed service-account JWT for a Google OAuth2 bearer access token.
-pub async fn fetch_access_token(
+/// Build and sign an RS256 OAuth2 JWT assertion for the GA4 readonly scope.
+pub fn build_signed_jwt(key: &ServiceAccountKey, now_epoch: i64) -> Result<String, String> {
+    build_signed_jwt_with_scope(key, now_epoch, ANALYTICS_READONLY_SCOPE)
+}
+
+/// Exchange a signed service-account JWT for a Google OAuth2 bearer access token for a given scope.
+pub async fn fetch_access_token_with_scope(
     http: &reqwest::Client,
     key: &ServiceAccountKey,
+    scope: &str,
 ) -> Result<(String, i64), String> {
     let now = Utc::now().timestamp();
-    let jwt = build_signed_jwt(key, now)?;
+    let jwt = build_signed_jwt_with_scope(key, now, scope)?;
     let form_body = format!(
         "grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Ajwt-bearer&assertion={jwt}"
     );
@@ -254,6 +265,14 @@ pub async fn fetch_access_token(
     let expires_in = parsed.expires_in.unwrap_or(3600).max(60);
 
     Ok((token, now + expires_in))
+}
+
+/// Exchange a signed service-account JWT for a Google OAuth2 bearer access token (GA4 readonly).
+pub async fn fetch_access_token(
+    http: &reqwest::Client,
+    key: &ServiceAccountKey,
+) -> Result<(String, i64), String> {
+    fetch_access_token_with_scope(http, key, ANALYTICS_READONLY_SCOPE).await
 }
 
 #[cfg(test)]

@@ -27,6 +27,7 @@ pub struct AnalyticsDomainConfigSummary {
     pub daily_sync_minutes: u32,
     pub sound_alerts: bool,
     pub flagged_pages: Vec<String>,
+    pub gsc_site_url: Option<String>,
     pub last_realtime_sync_at: Option<String>,
     pub last_daily_sync_at: Option<String>,
     pub last_error: Option<String>,
@@ -190,4 +191,60 @@ pub struct AnalyticsDomainSyncStatus {
     pub ok: bool,
     pub profiles_saved: usize,
     pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GscQueryRow {
+    pub query: String,
+    pub clicks: i64,
+    pub impressions: i64,
+    pub ctr: f64,
+    pub position: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GscPageRow {
+    pub page: String,
+    pub clicks: i64,
+    pub impressions: i64,
+    pub ctr: f64,
+    pub position: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GscDailyPoint {
+    pub date: String,
+    pub clicks: i64,
+    pub impressions: i64,
+    pub ctr: f64,
+    pub position: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GscSitemapInfo {
+    pub path: String,
+    pub last_submitted: Option<String>,
+    pub last_downloaded: Option<String>,
+    pub is_pending: bool,
+    pub errors: i64,
+    pub warnings: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GscReport {
+    pub domain: String,
+    pub site_url: String,
+    pub start_date: String,
+    pub end_date: String,
+    pub total_clicks: i64,
+    pub total_impressions: i64,
+    pub avg_ctr: f64,
+    pub avg_position: f64,
+    pub top_queries: Vec<GscQueryRow>,
+    pub top_pages: Vec<GscPageRow>,
+    pub daily: Vec<GscDailyPoint>,
+    pub sitemaps: Vec<GscSitemapInfo>,
+    pub fetched_at: String,
+    pub from_cache: bool,
+    pub warning: Option<String>,
 }

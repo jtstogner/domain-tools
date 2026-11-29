@@ -9,6 +9,7 @@ import type {
   AnalyticsPollResult,
   AnalyticsRealtimeSnapshot,
   AnalyticsVisitorProfile,
+  GscReport,
 } from "../types/analytics";
 
 export async function analyticsListDomains(): Promise<
@@ -113,6 +114,30 @@ export async function analyticsGetCachedSnapshot(
     "analytics_get_cached_snapshot",
     { domain },
   );
+}
+
+export async function analyticsFetchGscReport(
+  domain: string,
+  days = 28,
+  siteUrlOverride?: string | null,
+  forceRefresh = false,
+): Promise<GscReport> {
+  return invoke<GscReport>("analytics_fetch_gsc_report", {
+    domain,
+    days,
+    siteUrlOverride: siteUrlOverride?.trim() || null,
+    forceRefresh,
+  });
+}
+
+export async function analyticsSaveGscSiteUrl(
+  domain: string,
+  siteUrl: string | null,
+): Promise<void> {
+  return invoke<void>("analytics_save_gsc_site_url", {
+    domain,
+    siteUrl: siteUrl?.trim() || null,
+  });
 }
 
 // ---------------------------------------------------------------------------
