@@ -40,6 +40,7 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { BulkCheckerPanel } from "./components/BulkCheckerPanel";
 import { AnalyticsPanel } from "./components/AnalyticsPanel";
+import { ClientReportModal } from "./components/ClientReportModal";
 import { DnsDiffPanel } from "./components/DnsDiffPanel";
 import { DnsTracePanel } from "./components/DnsTracePanel";
 import { DomainHealthPanel } from "./components/DomainHealthPanel";
@@ -291,6 +292,7 @@ export function App() {
   const [, setAgeTick] = useState(0);
   const [ipScanTarget, setIpScanTarget] = useState<string>("");
   const [ipScanNonce, setIpScanNonce] = useState(0);
+  const [clientReportOpen, setClientReportOpen] = useState(false);
 
   // Watchlist periodic monitoring & alerts
   const [watchlistSettings, setWatchlistSettings] = useState<WatchlistSettings>(
@@ -1585,6 +1587,7 @@ export function App() {
               <ExportMenu
                 report={report}
                 selectedResolverId={selectedResolverId}
+                onOpenClientReport={() => setClientReportOpen(true)}
                 onNotify={notify}
               />
             )}
@@ -2565,6 +2568,15 @@ export function App() {
           </div>
         </main>
       </div>
+
+      {clientReportOpen && report && (
+        <ClientReportModal
+          report={report}
+          seoReport={activeSubResults.seo}
+          onClose={() => setClientReportOpen(false)}
+          onNotify={notify}
+        />
+      )}
 
       {toast && (
         <div className="fixed bottom-4 right-4 z-50 rounded-lg border border-sky-500/40 bg-surface px-3.5 py-2 text-xs font-medium text-sky-700 shadow-xl shadow-slate-900/10 dark:text-sky-200 dark:shadow-black/50">

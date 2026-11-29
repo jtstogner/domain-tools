@@ -1,4 +1,9 @@
-import type { DnsQueryReport, HealthCheckItem, IpDeepScanReport } from "../types/dns";
+import type {
+  DnsQueryReport,
+  HealthCheckItem,
+  IpDeepScanReport,
+  SeoAuditReport,
+} from "../types/dns";
 
 export function formatAsJson(report: DnsQueryReport): string {
   return JSON.stringify(report, null, 2);
@@ -476,4 +481,312 @@ export function formatIpScanAsMarkdown(report: IpDeepScanReport): string {
   }
 
   return lines.join("\n");
+}
+
+export interface ClientReportBranding {
+  agencyName: string;
+  agencyTagline: string;
+  agencyWebsite: string;
+  clientName: string;
+  executiveNotes: string;
+  accentColor: string;
+  logoDataUrl: string | null;
+  includeDnsSummary: boolean;
+  includeSecurity: boolean;
+  includeTls: boolean;
+  includeSeo: boolean;
+  includeRemediation: boolean;
+}
+
+const BRANDING_STORAGE_KEY = "domain_tools_client_branding_v1";
+
+export const DEFAULT_CLIENT_BRANDING: ClientReportBranding = {
+  agencyName: "Digital Infrastructure Advisory",
+  agencyTagline: "Domain Security, Deliverability & Web Health Audit",
+  agencyWebsite: "",
+  clientName: "",
+  executiveNotes:
+    "This executive audit summarizes DNS reliability, email authentication (SPF/DMARC/DKIM/DNSSEC), TLS encryption, and website posture.",
+  accentColor: "#0284c7",
+  logoDataUrl: null,
+  includeDnsSummary: true,
+  includeSecurity: true,
+  includeTls: true,
+  includeSeo: true,
+  includeRemediation: true,
+};
+
+export function loadClientBranding(): ClientReportBranding {
+  try {
+    const raw = localStorage.getItem(BRANDING_STORAGE_KEY);
+    if (!raw) return DEFAULT_CLIENT_BRANDING;
+    return { ...DEFAULT_CLIENT_BRANDING, ...JSON.parse(raw) };
+  } catch {
+    return DEFAULT_CLIENT_BRANDING;
+  }
+}
+
+export function saveClientBranding(branding: ClientReportBranding): void {
+  try {
+    localStorage.setItem(BRANDING_STORAGE_KEY, JSON.stringify(branding));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function formatExecutiveClientHtml(
+  report: DnsQueryReport,
+  branding: ClientReportBranding,
+  seoReport?: SeoAuditReport | null,
+): string {
+  const accent = /^#[0-9a-fA-F]{6}$/.test(branding.accentColor)
+    ? branding.accentColor
+    : "#0284c7";
+  const h = report.health;
+  const actionable = sortActionableChecks(h.checks);
+  const gradeColor =
+    h.overall_status === "healthy"
+      ? "#059669"
+      : h.overall_status === "caution"
+        ? "#d97706"
+        : "#e11d48";
+
+  const primaryResolver =
+    report.resolvers.find((r) => r.status === "ok") ?? report.resolvers[0];
+  const recordRows =
+    primaryResolver?.results
+      .filter((r) => r.records.length > 0)
+      .slice(0, 12)
+      .map(
+        (r) => `
+      <tr>
+        <td class="mono"><strong>${escapeHtml(r.record_type)}</strong></td>
+        <td class="mono">${escapeHtml(r.records.map((rec) => rec.value).slice(0, 4).join("<br/>"))}</td>
+        <td class="mono">${r.records[0]?.ttl ?? "—"}s</td>
+      </tr>`,
+      )
+      .join("\n") ?? "";
+
+  const securityItems = [
+    ["SPF", report.security.spf.status, report.security.spf.summary],
+    ["DMARC", report.security.dmarc.status, report.security.dmarc.summary],
+    ["DKIM", report.security.dkim.status, report.security.dkim.summary],
+    ["DNSSEC", report.security.dnssec.status, report.security.dnssec.summary],
+    report.security.mta_sts
+      ? ["MTA-STS", report.security.mta_sts.status, report.security.mta_sts.summary]
+      : null,
+    report.security.dane
+      ? ["DANE / TLSA", report.security.dane.status, report.security.dane.summary]
+      : null,
+  ].filter((x): x is [string, string, string] => x !== null);
+
+  const logoImg =
+    branding.logoDataUrl && branding.logoDataUrl.startsWith("data:image/")
+      ? `<img src="${branding.logoDataUrl}" alt="Logo" class="logo" />`
+      : "";
+
+  const generatedDate = new Date().toLocaleDateString(undefined, {
+    year: "numeric",
+    month: "long",
+    day: "numeric",
+  });
+
+  return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>${escapeHtml(report.domain)} — Executive Domain Audit</title>
+<style>
+  @page { size: letter; margin: 14mm 15mm; }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 0;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    color: #0f172a; background: #ffffff; line-height: 1.5; font-size: 12.5px;
+  }
+  .page { max-width: 900px; margin: 0 auto; padding: 28px 32px; }
+  .hero {
+    border-top: 5px solid ${accent};
+    border-bottom: 1px solid #e2e8f0;
+    padding: 18px 0 20px;
+    display: flex; justify-content: space-between; align-items: flex-start; gap: 20px;
+  }
+  .brand { display: flex; align-items: center; gap: 14px; }
+  .logo { max-height: 48px; max-width: 140px; object-fit: contain; }
+  .agency { font-size: 16px; font-weight: 700; color: #0f172a; }
+  .tagline { font-size: 11.5px; color: #64748b; }
+  .meta-right { text-align: right; font-size: 11px; color: #475569; }
+  .domain-title { margin: 22px 0 6px; font-size: 24px; font-weight: 800; letter-spacing: -0.02em; }
+  .client-line { font-size: 12px; color: #475569; margin-bottom: 16px; }
+  .exec-box {
+    background: #f8fafc; border: 1px solid #e2e8f0; border-left: 4px solid ${accent};
+    border-radius: 8px; padding: 14px 16px; margin-bottom: 20px;
+    display: flex; align-items: center; gap: 20px;
+  }
+  .grade-badge {
+    min-width: 72px; height: 72px; border-radius: 14px;
+    background: ${gradeColor}15; border: 2px solid ${gradeColor};
+    color: ${gradeColor}; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  }
+  .grade-letter { font-size: 28px; font-weight: 800; line-height: 1; }
+  .grade-score { font-size: 11px; font-weight: 700; margin-top: 3px; }
+  .kpi-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-bottom: 22px; }
+  .kpi { border: 1px solid #e2e8f0; border-radius: 8px; padding: 10px 12px; background: #fff; }
+  .kpi-label { font-size: 10px; text-transform: uppercase; letter-spacing: 0.05em; color: #64748b; }
+  .kpi-val { font-size: 15px; font-weight: 700; margin-top: 3px; color: #0f172a; }
+  h2 {
+    font-size: 14px; font-weight: 700; color: #0f172a;
+    border-bottom: 2px solid #f1f5f9; padding-bottom: 6px; margin: 22px 0 10px;
+    page-break-after: avoid;
+  }
+  table { width: 100%; border-collapse: collapse; margin-bottom: 14px; font-size: 11.5px; }
+  th, td { text-align: left; padding: 7px 10px; border-bottom: 1px solid #e2e8f0; vertical-align: top; }
+  th { background: #f8fafc; font-weight: 600; color: #334155; font-size: 10.5px; text-transform: uppercase; }
+  .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; word-break: break-word; }
+  .pill { display: inline-block; padding: 2px 7px; border-radius: 999px; font-size: 10px; font-weight: 700; text-transform: uppercase; }
+  .pill-pass, .pill-ok { background: #dcfce7; color: #166534; }
+  .pill-warn { background: #fef3c7; color: #92400e; }
+  .pill-fail, .pill-missing, .pill-unsigned { background: #fee2e2; color: #991b1b; }
+  .card { border: 1px solid #e2e8f0; border-radius: 8px; padding: 12px 14px; margin-bottom: 10px; break-inside: avoid; }
+  .card-title { font-weight: 700; font-size: 12.5px; margin-bottom: 4px; }
+  pre { background: #0f172a; color: #f8fafc; padding: 8px 10px; border-radius: 6px; font-size: 10.5px; overflow-x: auto; white-space: pre-wrap; }
+  .footer { margin-top: 28px; padding-top: 12px; border-top: 1px solid #e2e8f0; font-size: 10.5px; color: #64748b; display: flex; justify-content: space-between; }
+  @media print { .page { padding: 0; max-width: none; } }
+</style>
+</head>
+<body>
+<div class="page">
+  <div class="hero">
+    <div class="brand">
+      ${logoImg}
+      <div>
+        <div class="agency">${escapeHtml(branding.agencyName || "Domain Audit Report")}</div>
+        ${branding.agencyTagline ? `<div class="tagline">${escapeHtml(branding.agencyTagline)}</div>` : ""}
+      </div>
+    </div>
+    <div class="meta-right">
+      <div><strong>Date:</strong> ${escapeHtml(generatedDate)}</div>
+      ${branding.clientName ? `<div><strong>Prepared for:</strong> ${escapeHtml(branding.clientName)}</div>` : ""}
+      ${branding.agencyWebsite ? `<div>${escapeHtml(branding.agencyWebsite)}</div>` : ""}
+    </div>
+  </div>
+
+  <div class="domain-title">${escapeHtml(report.domain)}</div>
+  <div class="client-line">${escapeHtml(branding.executiveNotes)}</div>
+
+  <div class="exec-box">
+    <div class="grade-badge">
+      <div class="grade-letter">${escapeHtml(h.grade)}</div>
+      <div class="grade-score">${h.score}/100</div>
+    </div>
+    <div>
+      <div style="font-weight:700;font-size:14px;">Overall Posture: ${escapeHtml(h.overall_status.toUpperCase())}</div>
+      <div style="color:#334155;margin-top:3px;">${escapeHtml(h.summary)}</div>
+      <div style="color:#64748b;font-size:11px;margin-top:4px;">Spam / DNSBL Status: ${escapeHtml(h.spam_summary)}</div>
+    </div>
+  </div>
+
+  <div class="kpi-grid">
+    <div class="kpi">
+      <div class="kpi-label">SSL / TLS</div>
+      <div class="kpi-val">${report.tls.days_remaining != null ? `${report.tls.days_remaining} days left` : report.tls.status}</div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-label">Domain Expiry</div>
+      <div class="kpi-val">${report.whois.days_until_expiry != null ? `${report.whois.days_until_expiry} days left` : report.whois.expiry_date || "N/A"}</div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-label">DNSSEC</div>
+      <div class="kpi-val">${escapeHtml(report.security.dnssec.status.toUpperCase())}</div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-label">Website HTTP</div>
+      <div class="kpi-val">${report.website.http_status ? `HTTP ${report.website.http_status}` : "N/A"} ${report.website.http3_supported ? "· HTTP/3" : ""}</div>
+    </div>
+  </div>
+
+  ${
+    branding.includeSecurity
+      ? `<h2>Email Authentication &amp; Domain Security</h2>
+  <table>
+    <thead><tr><th>Control</th><th>Status</th><th>Summary</th></tr></thead>
+    <tbody>
+      ${securityItems
+        .map(
+          ([label, st, sum]) => `<tr>
+        <td><strong>${escapeHtml(label)}</strong></td>
+        <td><span class="pill pill-${escapeHtml(st)}">${escapeHtml(st)}</span></td>
+        <td>${escapeHtml(sum)}</td>
+      </tr>`,
+        )
+        .join("\n")}
+    </tbody>
+  </table>`
+      : ""
+  }
+
+  ${
+    branding.includeTls
+      ? `<h2>SSL/TLS &amp; Network Infrastructure</h2>
+  <table>
+    <tbody>
+      <tr><th>TLS Protocol &amp; Cipher</th><td class="mono">${escapeHtml(report.tls.protocol_version ?? "N/A")} · ${escapeHtml(report.tls.cipher_suite ?? "N/A")}</td></tr>
+      <tr><th>Certificate Issuer / CN</th><td>${escapeHtml(report.tls.certificates[0]?.issuer_org ?? report.tls.certificates[0]?.issuer ?? "N/A")} (${escapeHtml(report.tls.certificates[0]?.common_name ?? report.domain)})</td></tr>
+      <tr><th>Registrar &amp; Nameservers</th><td>${escapeHtml(report.whois.registrar ?? "N/A")} · ${escapeHtml(report.whois.name_servers.join(", ") || "N/A")}</td></tr>
+      <tr><th>CDN / RPKI</th><td>${escapeHtml(report.network.cdn_detected ?? "Direct / None")} · ${report.network.ips.map((i) => `${i.ip} (${i.rpki_status ?? "n/a"})`).join(", ") || "N/A"}</td></tr>
+    </tbody>
+  </table>`
+      : ""
+  }
+
+  ${
+    branding.includeSeo && seoReport && !seoReport.error
+      ? `<h2>SEO &amp; Social Readiness (${escapeHtml(seoReport.grade)} · ${seoReport.score}/100)</h2>
+  <table>
+    <tbody>
+      <tr><th>Page Title (${seoReport.title_length} chars)</th><td>${escapeHtml(seoReport.title ?? "Missing")}</td></tr>
+      <tr><th>Meta Description (${seoReport.description_length} chars)</th><td>${escapeHtml(seoReport.description ?? "Missing")}</td></tr>
+      <tr><th>Open Graph / Sitemap</th><td>og:image ${seoReport.og_image ? "present" : "missing"} · Sitemap: ${seoReport.sitemap_found ? `${seoReport.sitemap_url_count} URLs` : "not found"}</td></tr>
+    </tbody>
+  </table>`
+      : ""
+  }
+
+  ${
+    branding.includeDnsSummary && recordRows
+      ? `<h2>DNS Records Snapshot (${escapeHtml(primaryResolver?.label ?? "Primary Resolver")})</h2>
+  <table>
+    <thead><tr><th>Type</th><th>Value(s)</th><th>TTL</th></tr></thead>
+    <tbody>${recordRows}</tbody>
+  </table>`
+      : ""
+  }
+
+  ${
+    branding.includeRemediation
+      ? `<h2>Priority Recommendations (${actionable.length})</h2>
+  ${
+    actionable.length === 0
+      ? `<div class="card">All automated checks passed with zero open remediations.</div>`
+      : actionable
+          .map(
+            (chk, idx) => `<div class="card">
+        <div class="card-title"><span class="pill pill-${escapeHtml(chk.status)}">${escapeHtml(chk.severity)}</span> ${idx + 1}. ${escapeHtml(chk.title)}</div>
+        <p style="margin:4px 0;color:#334155;">${escapeHtml(chk.detail)}</p>
+        ${chk.remediation_steps.length > 0 ? `<ol style="margin:6px 0 6px 18px;padding:0;">${chk.remediation_steps.map((s) => `<li>${escapeHtml(s)}</li>`).join("")}</ol>` : ""}
+        ${chk.suggested_snippet ? `<pre>${escapeHtml(chk.suggested_snippet)}</pre>` : ""}
+      </div>`,
+          )
+          .join("\n")
+  }`
+      : ""
+  }
+
+  <div class="footer">
+    <span>Generated for ${escapeHtml(report.domain)}</span>
+    <span>${escapeHtml(branding.agencyName || "Domain Tools")}</span>
+  </div>
+</div>
+</body>
+</html>`;
 }

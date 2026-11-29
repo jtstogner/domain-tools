@@ -1,12 +1,13 @@
 import {
-  Download,
+  ChevronDown,
   Copy,
+  Download,
+  FileBadge,
+  FileCode2,
   FileJson,
   FileSpreadsheet,
-  FileCode2,
   FileText,
   Globe,
-  ChevronDown,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { DnsQueryReport } from "../types/dns";
@@ -22,12 +23,14 @@ import {
 interface ExportMenuProps {
   report: DnsQueryReport;
   selectedResolverId: string;
+  onOpenClientReport?: () => void;
   onNotify: (msg: string) => void;
 }
 
 export function ExportMenu({
   report,
   selectedResolverId,
+  onOpenClientReport,
   onNotify,
 }: ExportMenuProps) {
   const [open, setOpen] = useState(false);
@@ -104,7 +107,23 @@ export function ExportMenu({
       </button>
 
       {open && (
-        <div className="absolute right-0 z-30 mt-1.5 w-56 overflow-hidden rounded-xl border border-line-strong bg-surface py-1 shadow-xl shadow-slate-900/10 dark:shadow-black/50">
+        <div className="absolute right-0 z-30 mt-1.5 w-64 overflow-hidden rounded-xl border border-line-strong bg-surface py-1 shadow-xl shadow-slate-900/10 dark:shadow-black/50">
+          {onOpenClientReport && (
+            <>
+              <button
+                type="button"
+                onClick={() => {
+                  setOpen(false);
+                  onOpenClientReport();
+                }}
+                className="flex w-full items-center gap-2.5 px-3.5 py-2 text-left text-xs font-semibold text-sky-700 hover:bg-surface-alt dark:text-sky-300"
+              >
+                <FileBadge className="h-3.5 w-3.5 text-sky-600 dark:text-sky-400" />
+                Branded Client Report (HTML / PDF)...
+              </button>
+              <div className="my-1 border-t border-line" />
+            </>
+          )}
           <button
             type="button"
             onClick={() => handleSave("md")}
