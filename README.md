@@ -54,14 +54,39 @@
 
 ## Screenshots
 
-### Domain Health & Actionable Remediation
+### Home Command Center & Global Command Palette (`Ctrl+K` / `Cmd+K`)
+
+| Unified Home Dashboard | Command Palette |
+| :---: | :---: |
+| ![Unified Home Dashboard](docs/screenshots/home-dashboard.png) | ![Command Palette](docs/screenshots/command-palette.png) |
+
+### Domain Health & Provider-Specific Remediation
 ![Domain Health Grade and Remediation](docs/screenshots/domain-health.png)
+
+### SEO & Social Card Previewer + Performance & PageSpeed Insights
+
+| SEO, Open Graph & Social Card Preview | Performance, Asset Weight & PageSpeed Insights |
+| :---: | :---: |
+| ![SEO and Social Preview](docs/screenshots/seo-social.png) | ![Performance and PageSpeed Insights](docs/screenshots/performance-pagespeed.png) |
+
+### DNS IaC Export & Branded Executive Reports
+
+| Terraform HCL & Zone Export | Branded Executive Client Report (HTML / PDF) |
+| :---: | :---: |
+| ![Zone and Terraform Export](docs/screenshots/zone-iac-export.png) | ![Branded Client Audit Report](docs/screenshots/client-report-modal.png) |
 
 ### IP Deep Scan (`1.1.1.1`)
 ![IP Deep Scan](docs/screenshots/ip-deep-scan.png)
 
-### Watchlist & Periodic Drift Alerts
-![Watchlist Monitoring](docs/screenshots/watchlist.png)
+### Watchlist, Renewal Calendar & Webhooks
+
+| Watchlist & Periodic Drift Alerts | Domain & SSL Renewal Calendar (`.ics`) |
+| :---: | :---: |
+| ![Watchlist Monitoring](docs/screenshots/watchlist.png) | ![Renewal Calendar](docs/screenshots/renewal-calendar.png) |
+
+| Webhook Alert Destinations | In-App GitHub Release Update Checker |
+| :---: | :---: |
+| ![Webhook Destinations](docs/screenshots/webhooks-modal.png) | ![Release Update Checker](docs/screenshots/update-checker-modal.png) |
 
 ### Google Analytics 4 Live Map — Dark & Light Themes
 
@@ -69,8 +94,14 @@
 | :---: | :---: |
 | ![GA4 Live Map Dark](docs/screenshots/analytics-live-dark.png) | ![GA4 Live Map Light](docs/screenshots/analytics-live-light.png) |
 
-### Google Analytics 4 Daily Visitor Activity & SQLite Trends
-![GA4 Daily Visitor Activity](docs/screenshots/analytics-daily.png)
+### Google Analytics 4 Daily Activity, Search Console & Persistent Uptime SLA
+
+| Google Analytics 4 Daily Activity | Google Search Console Reporting |
+| :---: | :---: |
+| ![GA4 Daily Visitor Activity](docs/screenshots/analytics-daily.png) | ![Google Search Console](docs/screenshots/search-console.png) |
+
+### Live Monitor & Persistent SQLite SLA Archive
+![Live Monitor and SQLite SLA Archive](docs/screenshots/live-monitor-sla.png)
 
 ---
 
