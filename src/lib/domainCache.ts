@@ -753,3 +753,7 @@ export function computeReportDiff(
 
   return changes;
 }
+
+export function listCachedReports(): CachedDomainEntry[] {
+  return Array.from(memoryCache.values());
+}

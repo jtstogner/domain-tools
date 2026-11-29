@@ -4,6 +4,7 @@ import {
   Bell,
   BellOff,
   Bookmark,
+  Calendar,
   CheckCircle2,
   Clock,
   Download,
@@ -20,6 +21,7 @@ import {
 } from "lucide-react";
 import { type ChangeEvent, useMemo, useRef, useState } from "react";
 import { saveExport } from "../lib/api";
+import { RenewalCalendarPanel } from "./RenewalCalendarPanel";
 import { formatRelativeAge } from "../lib/domainCache";
 import {
   computeDrifts,
@@ -52,7 +54,7 @@ interface WatchlistPanelProps {
   onNotify: (msg: string) => void;
 }
 
-type WatchlistSubTab = "domains" | "alerts";
+type WatchlistSubTab = "domains" | "calendar" | "alerts";
 
 function parseDomainsInput(raw: string): string[] {
   const parts = raw
@@ -540,6 +542,18 @@ export function WatchlistPanel({
         </button>
         <button
           type="button"
+          onClick={() => setSubTab("calendar")}
+          className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition ${
+            subTab === "calendar"
+              ? "bg-sky-500/15 text-sky-700 ring-1 ring-sky-500/30 dark:text-sky-300"
+              : "text-ink-muted hover:bg-surface-alt hover:text-ink"
+          }`}
+        >
+          <Calendar className="h-3.5 w-3.5" />
+          Renewal Calendar
+        </button>
+        <button
+          type="button"
           onClick={() => setSubTab("alerts")}
           className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition ${
             subTab === "alerts"
@@ -842,7 +856,16 @@ export function WatchlistPanel({
           </div>
         ))}
 
-      {/* Sub-Tab 2: Alert History */}
+      {/* Sub-Tab 2: Renewal & SSL Calendar */}
+      {subTab === "calendar" && (
+        <RenewalCalendarPanel
+          watchlistEntries={entries}
+          onInspectDomain={onInspectDomain}
+          onNotify={onNotify}
+        />
+      )}
+
+      {/* Sub-Tab 3: Alert History */}
       {subTab === "alerts" && (
         <div className="space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-line bg-surface p-3 text-xs">
