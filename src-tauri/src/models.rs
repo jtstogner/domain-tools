@@ -789,6 +789,46 @@ pub struct MonitorProbeResult {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UptimeSampleRecord {
+    pub id: i64,
+    pub target: String,
+    pub mode: String,
+    pub status: String,
+    pub total_ms: u64,
+    pub dns_ms: Option<u64>,
+    pub tcp_ms: Option<u64>,
+    pub tls_ms: Option<u64>,
+    pub ttfb_ms: Option<u64>,
+    pub http_status: Option<u16>,
+    pub summary: String,
+    pub error: Option<String>,
+    pub checked_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UptimeIncident {
+    pub started_at: String,
+    pub ended_at: String,
+    pub sample_count: usize,
+    pub reason: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UptimeHistoryReport {
+    pub target: String,
+    pub hours: u32,
+    pub uptime_24h_pct: Option<f64>,
+    pub uptime_7d_pct: Option<f64>,
+    pub uptime_30d_pct: Option<f64>,
+    pub avg_ms: u64,
+    pub p95_ms: u64,
+    pub total_checks: usize,
+    pub down_checks: usize,
+    pub samples: Vec<UptimeSampleRecord>,
+    pub incidents: Vec<UptimeIncident>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct QueryProgressEvent {
     pub stage: String,
     pub label: String,

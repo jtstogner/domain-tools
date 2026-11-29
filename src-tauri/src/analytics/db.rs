@@ -14,6 +14,9 @@ use super::models::{
     AnalyticsDomainConfigSummary, AnalyticsDomainRecord, AnalyticsRealtimeSnapshot,
     AnalyticsVisitorProfile, AnalyticsVisitorStep, GscReport,
 };
+use crate::models::{
+    MonitorProbeResult, UptimeHistoryReport, UptimeIncident, UptimeSampleRecord,
+};
 
 pub struct AnalyticsDb {
     conn: Mutex<Connection>,
@@ -212,6 +215,22 @@ impl AnalyticsDb {
                 updated_at TEXT NOT NULL
             );
 
+            CREATE TABLE IF NOT EXISTS uptime_samples (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                target TEXT NOT NULL,
+                mode TEXT NOT NULL,
+                status TEXT NOT NULL,
+                total_ms INTEGER NOT NULL,
+                dns_ms INTEGER,
+                tcp_ms INTEGER,
+                tls_ms INTEGER,
+                ttfb_ms INTEGER,
+                http_status INTEGER,
+                summary TEXT NOT NULL,
+                error TEXT,
+                checked_at TEXT NOT NULL
+            );
+
             CREATE INDEX IF NOT EXISTS idx_profiles_prop_date
                 ON visitor_profiles (property_id, activity_date);
             CREATE INDEX IF NOT EXISTS idx_profiles_domain_date
@@ -220,6 +239,8 @@ impl AnalyticsDb {
                 ON visitor_steps (property_id, activity_date, visitor_id, raw_minute);
             CREATE INDEX IF NOT EXISTS idx_alerts_domain_created
                 ON alert_events (domain, id DESC);
+            CREATE INDEX IF NOT EXISTS idx_uptime_target_checked
+                ON uptime_samples (target, checked_at DESC);
             "#,
         )
         .map_err(|e| format!("Failed initializing analytics database schema: {e}"))?;
@@ -1324,6 +1345,208 @@ impl AnalyticsDb {
         rep.from_cache = true;
         Ok(Some(rep))
     }
+
+    pub fn insert_uptime_sample(&self, sample: &MonitorProbeResult) -> Result<(), String> {
+        let target = sample.target.trim().to_lowercase();
+        if target.is_empty() {
+            return Ok(());
+        }
+        let checked_at = if sample.timestamp.trim().is_empty() {
+            Utc::now().to_rfc3339()
+        } else {
+            sample.timestamp.clone()
+        };
+        let conn = self.lock_conn()?;
+        conn.execute(
+            r#"
+            INSERT INTO uptime_samples (
+                target, mode, status, total_ms, dns_ms, tcp_ms, tls_ms, ttfb_ms,
+                http_status, summary, error, checked_at
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+            "#,
+            params![
+                target,
+                sample.mode,
+                sample.status,
+                sample.total_ms as i64,
+                sample.dns_ms.map(|v| v as i64),
+                sample.tcp_ms.map(|v| v as i64),
+                sample.tls_ms.map(|v| v as i64),
+                sample.ttfb_ms.map(|v| v as i64),
+                sample.http_status.map(|v| v as i64),
+                sample.summary,
+                sample.error,
+                checked_at,
+            ],
+        )
+        .map_err(|e| format!("Failed inserting uptime sample: {e}"))?;
+
+        let _ = conn.execute(
+            r#"
+            DELETE FROM uptime_samples
+            WHERE target = ?1
+              AND id NOT IN (
+                SELECT id FROM uptime_samples WHERE target = ?1 ORDER BY id DESC LIMIT 5000
+              )
+            "#,
+            params![target],
+        );
+        Ok(())
+    }
+
+    fn compute_uptime_window_pct(conn: &Connection, target: &str, hours: i64) -> Option<f64> {
+        let cutoff = (Utc::now() - Duration::hours(hours)).to_rfc3339();
+        let row: Option<(i64, i64)> = conn
+            .query_row(
+                r#"
+                SELECT
+                    COUNT(*),
+                    COALESCE(SUM(CASE WHEN status != 'down' THEN 1 ELSE 0 END), 0)
+                FROM uptime_samples
+                WHERE target = ?1 AND checked_at >= ?2
+                "#,
+                params![target, cutoff],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .ok();
+        match row {
+            Some((total, up)) if total > 0 => Some((up as f64 / total as f64) * 100.0),
+            _ => None,
+        }
+    }
+
+    pub fn load_uptime_history(
+        &self,
+        target: &str,
+        hours: u32,
+    ) -> Result<UptimeHistoryReport, String> {
+        let clean = target.trim().to_lowercase();
+        let safe_hours = hours.clamp(1, 720);
+        let cutoff = (Utc::now() - Duration::hours(safe_hours as i64)).to_rfc3339();
+        let conn = self.lock_conn()?;
+
+        let mut stmt = conn
+            .prepare(
+                r#"
+                SELECT id, target, mode, status, total_ms, dns_ms, tcp_ms, tls_ms, ttfb_ms,
+                       http_status, summary, error, checked_at
+                FROM uptime_samples
+                WHERE target = ?1 AND checked_at >= ?2
+                ORDER BY checked_at ASC, id ASC
+                LIMIT 600
+                "#,
+            )
+            .map_err(|e| format!("Failed preparing uptime history query: {e}"))?;
+
+        let rows = stmt
+            .query_map(params![clean, cutoff], |r| {
+                Ok(UptimeSampleRecord {
+                    id: r.get(0)?,
+                    target: r.get(1)?,
+                    mode: r.get(2)?,
+                    status: r.get(3)?,
+                    total_ms: r.get::<_, i64>(4)?.max(0) as u64,
+                    dns_ms: r.get::<_, Option<i64>>(5)?.map(|v| v.max(0) as u64),
+                    tcp_ms: r.get::<_, Option<i64>>(6)?.map(|v| v.max(0) as u64),
+                    tls_ms: r.get::<_, Option<i64>>(7)?.map(|v| v.max(0) as u64),
+                    ttfb_ms: r.get::<_, Option<i64>>(8)?.map(|v| v.max(0) as u64),
+                    http_status: r.get::<_, Option<i64>>(9)?.map(|v| v.clamp(0, 65535) as u16),
+                    summary: r.get(10)?,
+                    error: r.get(11)?,
+                    checked_at: r.get(12)?,
+                })
+            })
+            .map_err(|e| format!("Failed querying uptime samples: {e}"))?;
+
+        let mut samples = Vec::new();
+        for item in rows {
+            samples.push(item.map_err(|e| format!("Failed reading uptime sample row: {e}"))?);
+        }
+
+        let total_checks = samples.len();
+        let down_checks = samples.iter().filter(|s| s.status == "down").count();
+        let mut latencies: Vec<u64> = samples.iter().map(|s| s.total_ms).collect();
+        latencies.sort_unstable();
+        let avg_ms = if latencies.is_empty() {
+            0
+        } else {
+            latencies.iter().sum::<u64>() / latencies.len() as u64
+        };
+        let p95_ms = if latencies.is_empty() {
+            0
+        } else {
+            let idx = ((latencies.len() as f64) * 0.95).floor() as usize;
+            latencies[idx.min(latencies.len() - 1)]
+        };
+
+        let mut incidents: Vec<UptimeIncident> = Vec::new();
+        let mut cur_inc: Option<UptimeIncident> = None;
+        for s in &samples {
+            if s.status == "down" {
+                let reason = s
+                    .error
+                    .clone()
+                    .unwrap_or_else(|| s.summary.clone());
+                match cur_inc.as_mut() {
+                    Some(inc) => {
+                        inc.ended_at = s.checked_at.clone();
+                        inc.sample_count += 1;
+                    }
+                    None => {
+                        cur_inc = Some(UptimeIncident {
+                            started_at: s.checked_at.clone(),
+                            ended_at: s.checked_at.clone(),
+                            sample_count: 1,
+                            reason,
+                        });
+                    }
+                }
+            } else if let Some(inc) = cur_inc.take() {
+                incidents.push(inc);
+            }
+        }
+        if let Some(inc) = cur_inc {
+            incidents.push(inc);
+        }
+        incidents.reverse();
+
+        Ok(UptimeHistoryReport {
+            target: clean.clone(),
+            hours: safe_hours,
+            uptime_24h_pct: Self::compute_uptime_window_pct(&conn, &clean, 24),
+            uptime_7d_pct: Self::compute_uptime_window_pct(&conn, &clean, 24 * 7),
+            uptime_30d_pct: Self::compute_uptime_window_pct(&conn, &clean, 24 * 30),
+            avg_ms,
+            p95_ms,
+            total_checks,
+            down_checks,
+            samples,
+            incidents,
+        })
+    }
+
+    pub fn list_uptime_targets(&self) -> Result<Vec<String>, String> {
+        let conn = self.lock_conn()?;
+        let mut stmt = conn
+            .prepare("SELECT DISTINCT target FROM uptime_samples ORDER BY target ASC LIMIT 50")
+            .map_err(|e| format!("Failed preparing uptime targets query: {e}"))?;
+        let rows = stmt
+            .query_map([], |r| r.get::<_, String>(0))
+            .map_err(|e| format!("Failed querying uptime targets: {e}"))?;
+        let mut out = Vec::new();
+        for item in rows {
+            out.push(item.map_err(|e| format!("Failed reading uptime target: {e}"))?);
+        }
+        Ok(out)
+    }
+
+    pub fn clear_uptime_history(&self, target: &str) -> Result<(), String> {
+        let clean = target.trim().to_lowercase();
+        let conn = self.lock_conn()?;
+        conn.execute("DELETE FROM uptime_samples WHERE target = ?1", params![clean])
+            .map_err(|e| format!("Failed clearing uptime history: {e}"))?;
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -1502,5 +1725,44 @@ mod tests {
 
         db.clear_alerts(Some("example.com")).unwrap();
         assert!(db.list_alerts(Some("example.com"), 20).unwrap().is_empty());
+    }
+
+    #[test]
+    fn test_uptime_samples_and_sla() {
+        let db = AnalyticsDb::open_in_memory().unwrap();
+        let now = Utc::now().to_rfc3339();
+        let make_sample = |status: &str, ms: u64, err: Option<&str>| MonitorProbeResult {
+            timestamp: now.clone(),
+            mode: "https".to_string(),
+            target: "example.com".to_string(),
+            status: status.to_string(),
+            total_ms: ms,
+            dns_ms: Some(10),
+            tcp_ms: Some(12),
+            tls_ms: Some(15),
+            ttfb_ms: Some(40),
+            http_status: if status == "down" { None } else { Some(200) },
+            resolved_values: vec![],
+            summary: format!("status={status}"),
+            error: err.map(ToString::to_string),
+        };
+
+        db.insert_uptime_sample(&make_sample("up", 50, None)).unwrap();
+        db.insert_uptime_sample(&make_sample("down", 0, Some("timeout")))
+            .unwrap();
+        db.insert_uptime_sample(&make_sample("up", 90, None)).unwrap();
+
+        let targets = db.list_uptime_targets().unwrap();
+        assert_eq!(targets, vec!["example.com".to_string()]);
+
+        let hist = db.load_uptime_history("example.com", 24).unwrap();
+        assert_eq!(hist.total_checks, 3);
+        assert_eq!(hist.down_checks, 1);
+        assert_eq!(hist.incidents.len(), 1);
+        assert_eq!(hist.incidents[0].reason, "timeout");
+        assert!(hist.uptime_24h_pct.unwrap() > 60.0);
+
+        db.clear_uptime_history("example.com").unwrap();
+        assert!(db.list_uptime_targets().unwrap().is_empty());
     }
 }

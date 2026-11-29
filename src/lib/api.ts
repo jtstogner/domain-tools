@@ -22,6 +22,7 @@ import type {
   TlsReport,
   TracerouteReport,
   TyposquatReport,
+  UptimeHistoryReport,
 } from "../types/dns";
 
 function isTauriRuntime(): boolean {
@@ -66,6 +67,21 @@ export async function pingEndpoint(
   request: MonitorProbeRequest,
 ): Promise<MonitorProbeResult> {
   return invoke<MonitorProbeResult>("ping_endpoint", { request });
+}
+
+export async function uptimeGetHistory(
+  target: string,
+  hours = 24,
+): Promise<UptimeHistoryReport> {
+  return invoke<UptimeHistoryReport>("uptime_get_history", { target, hours });
+}
+
+export async function uptimeListTargets(): Promise<string[]> {
+  return invoke<string[]>("uptime_list_targets");
+}
+
+export async function uptimeClearHistory(target: string): Promise<void> {
+  return invoke<void>("uptime_clear_history", { target });
 }
 
 export async function queryDnsOnly(

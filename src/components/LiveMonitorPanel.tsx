@@ -1,14 +1,25 @@
 import {
   Activity,
   AlertTriangle,
+  Database,
   Pause,
   Play,
   RotateCcw,
   StepForward,
+  Trash2,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { pingEndpoint } from "../lib/api";
-import type { MonitorProbeResult, RecordTypeName } from "../types/dns";
+import {
+  pingEndpoint,
+  uptimeClearHistory,
+  uptimeGetHistory,
+  uptimeListTargets,
+} from "../lib/api";
+import type {
+  MonitorProbeResult,
+  RecordTypeName,
+  UptimeHistoryReport,
+} from "../types/dns";
 
 interface LiveMonitorPanelProps {
   initialTarget: string;
@@ -34,8 +45,35 @@ export function LiveMonitorPanel({ initialTarget }: LiveMonitorPanelProps) {
   const [running, setRunning] = useState(false);
   const [probing, setProbing] = useState(false);
   const [samples, setSamples] = useState<MonitorProbeResult[]>([]);
+  const [historyHours, setHistoryHours] = useState<number>(24);
+  const [historyReport, setHistoryReport] = useState<UptimeHistoryReport | null>(
+    null,
+  );
+  const [savedTargets, setSavedTargets] = useState<string[]>([]);
 
   const inFlightRef = useRef(false);
+
+  const refreshSavedHistory = useCallback(
+    async (tgt: string, hrs: number) => {
+      const clean = tgt.trim().toLowerCase();
+      if (!clean) return;
+      try {
+        const [hist, targets] = await Promise.all([
+          uptimeGetHistory(clean, hrs),
+          uptimeListTargets(),
+        ]);
+        setHistoryReport(hist);
+        setSavedTargets(targets);
+      } catch {
+        // Ignore outside Tauri or DB error
+      }
+    },
+    [],
+  );
+
+  useEffect(() => {
+    void refreshSavedHistory(target, historyHours);
+  }, [target, historyHours, refreshSavedHistory]);
 
   useEffect(() => {
     if (initialTarget && samples.length === 0 && !running) {
@@ -57,6 +95,7 @@ export function LiveMonitorPanel({ initialTarget }: LiveMonitorPanelProps) {
         record_type: mode === "dns" ? recordType : null,
       });
       setSamples((prev) => [...prev, result].slice(-MAX_SAMPLES));
+      void refreshSavedHistory(cleanTarget, historyHours);
     } catch (err) {
       const fallback: MonitorProbeResult = {
         timestamp: new Date().toISOString(),
@@ -78,7 +117,7 @@ export function LiveMonitorPanel({ initialTarget }: LiveMonitorPanelProps) {
       inFlightRef.current = false;
       setProbing(false);
     }
-  }, [target, mode, port, resolver, recordType]);
+  }, [target, mode, port, resolver, recordType, historyHours, refreshSavedHistory]);
 
   useEffect(() => {
     if (!running) return;
@@ -462,6 +501,142 @@ export function LiveMonitorPanel({ initialTarget }: LiveMonitorPanelProps) {
           </table>
         </div>
       )}
+
+      {/* Persistent SQLite Uptime & SLA History */}
+      <div className="rounded-xl border border-line bg-surface p-4 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Database className="h-4 w-4 text-emerald-500" />
+            <span className="text-xs font-semibold text-ink">
+              Persistent Uptime SLA &amp; Incident Archive (SQLite)
+            </span>
+            {historyReport && (
+              <span className="rounded-full bg-surface-alt px-2 py-0.5 font-mono text-[10px] text-ink-muted">
+                {historyReport.total_checks} saved checks
+              </span>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="inline-flex rounded-lg border border-line bg-surface-alt p-0.5 text-[11px]">
+              {[
+                [24, "24h"],
+                [168, "7d"],
+                [720, "30d"],
+              ].map(([hrs, lbl]) => (
+                <button
+                  key={hrs}
+                  type="button"
+                  onClick={() => setHistoryHours(hrs as number)}
+                  className={`rounded-md px-2 py-0.5 font-medium transition ${
+                    historyHours === hrs
+                      ? "bg-surface text-ink shadow-sm ring-1 ring-line"
+                      : "text-ink-muted hover:text-ink"
+                  }`}
+                >
+                  {lbl}
+                </button>
+              ))}
+            </div>
+
+            {historyReport && historyReport.total_checks > 0 && (
+              <button
+                type="button"
+                onClick={async () => {
+                  await uptimeClearHistory(target);
+                  void refreshSavedHistory(target, historyHours);
+                }}
+                className="inline-flex items-center gap-1 rounded-md border border-line bg-surface-alt px-2 py-1 text-[11px] text-ink-muted hover:text-rose-600 dark:hover:text-rose-300"
+              >
+                <Trash2 className="h-3 w-3" />
+                Clear History
+              </button>
+            )}
+          </div>
+        </div>
+
+        {savedTargets.length > 0 && (
+          <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+            <span className="text-ink-muted">Saved targets:</span>
+            {savedTargets.map((t) => (
+              <button
+                key={t}
+                type="button"
+                onClick={() => setTarget(t)}
+                className={`rounded-md border px-2 py-0.5 font-mono transition ${
+                  t.toLowerCase() === target.trim().toLowerCase()
+                    ? "border-sky-500/40 bg-sky-500/15 font-semibold text-sky-700 dark:text-sky-300"
+                    : "border-line bg-surface-alt text-ink-secondary hover:text-ink"
+                }`}
+              >
+                {t}
+              </button>
+            ))}
+          </div>
+        )}
+
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
+          <div className="rounded-lg border border-line bg-surface-alt/60 p-2.5">
+            <div className="text-[10px] uppercase text-ink-muted">24h Uptime</div>
+            <div className="mt-0.5 font-mono text-sm font-bold text-emerald-600 dark:text-emerald-400">
+              {historyReport?.uptime_24h_pct != null
+                ? `${historyReport.uptime_24h_pct.toFixed(2)}%`
+                : "—"}
+            </div>
+          </div>
+          <div className="rounded-lg border border-line bg-surface-alt/60 p-2.5">
+            <div className="text-[10px] uppercase text-ink-muted">7d Uptime</div>
+            <div className="mt-0.5 font-mono text-sm font-bold text-emerald-600 dark:text-emerald-400">
+              {historyReport?.uptime_7d_pct != null
+                ? `${historyReport.uptime_7d_pct.toFixed(2)}%`
+                : "—"}
+            </div>
+          </div>
+          <div className="rounded-lg border border-line bg-surface-alt/60 p-2.5">
+            <div className="text-[10px] uppercase text-ink-muted">30d Uptime</div>
+            <div className="mt-0.5 font-mono text-sm font-bold text-emerald-600 dark:text-emerald-400">
+              {historyReport?.uptime_30d_pct != null
+                ? `${historyReport.uptime_30d_pct.toFixed(2)}%`
+                : "—"}
+            </div>
+          </div>
+          <div className="rounded-lg border border-line bg-surface-alt/60 p-2.5">
+            <div className="text-[10px] uppercase text-ink-muted">Window Avg</div>
+            <div className="mt-0.5 font-mono text-sm font-bold text-ink">
+              {historyReport ? `${historyReport.avg_ms}ms` : "—"}
+            </div>
+          </div>
+          <div className="rounded-lg border border-line bg-surface-alt/60 p-2.5">
+            <div className="text-[10px] uppercase text-ink-muted">Window p95</div>
+            <div className="mt-0.5 font-mono text-sm font-bold text-sky-600 dark:text-sky-400">
+              {historyReport ? `${historyReport.p95_ms}ms` : "—"}
+            </div>
+          </div>
+        </div>
+
+        {historyReport && historyReport.incidents.length > 0 && (
+          <div className="rounded-lg border border-rose-500/30 bg-rose-500/5 p-3 text-xs">
+            <div className="mb-1.5 font-semibold text-rose-700 dark:text-rose-300">
+              Recorded Outage Incidents ({historyReport.incidents.length})
+            </div>
+            <div className="space-y-1">
+              {historyReport.incidents.slice(0, 8).map((inc, idx) => (
+                <div
+                  key={`${inc.started_at}-${idx}`}
+                  className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-ink-secondary"
+                >
+                  <span className="font-mono">
+                    {new Date(inc.started_at).toLocaleString()} ({inc.sample_count} failed)
+                  </span>
+                  <span className="truncate text-rose-700 dark:text-rose-300">
+                    {inc.reason}
+                  </span>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+      </div>
     </div>
   );
 }

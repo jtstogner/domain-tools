@@ -723,6 +723,43 @@ export interface MonitorProbeResult {
   error: string | null;
 }
 
+export interface UptimeSampleRecord {
+  id: number;
+  target: string;
+  mode: string;
+  status: "up" | "degraded" | "down" | string;
+  total_ms: number;
+  dns_ms: number | null;
+  tcp_ms: number | null;
+  tls_ms: number | null;
+  ttfb_ms: number | null;
+  http_status: number | null;
+  summary: string;
+  error: string | null;
+  checked_at: string;
+}
+
+export interface UptimeIncident {
+  started_at: string;
+  ended_at: string;
+  sample_count: number;
+  reason: string;
+}
+
+export interface UptimeHistoryReport {
+  target: string;
+  hours: number;
+  uptime_24h_pct: number | null;
+  uptime_7d_pct: number | null;
+  uptime_30d_pct: number | null;
+  avg_ms: number;
+  p95_ms: number;
+  total_checks: number;
+  down_checks: number;
+  samples: UptimeSampleRecord[];
+  incidents: UptimeIncident[];
+}
+
 export interface QueryProgressEvent {
   stage: string;
   label: string;

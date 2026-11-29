@@ -14,7 +14,7 @@ use crate::models::{
     IpDeepScanReport, MonitorProbeRequest, MonitorProbeResult, PemDecodeReport, PortScanReport,
     QueryRequest, RedirectReport, RobotsFetchResult, SecurityReport, SeoAuditReport,
     SmtpDeliverabilityReport, StandaloneDnsblReport, TldAvailabilityReport, TlsReport,
-    TracerouteReport, TyposquatReport,
+    TracerouteReport, TyposquatReport, UptimeHistoryReport,
 };
 
 #[tauri::command]
@@ -62,8 +62,37 @@ pub async fn run_bulk_check(
 }
 
 #[tauri::command]
-pub async fn ping_endpoint(request: MonitorProbeRequest) -> Result<MonitorProbeResult, String> {
-    Ok(dns::monitor::probe_endpoint(request).await)
+pub async fn ping_endpoint(
+    state: State<'_, AnalyticsState>,
+    request: MonitorProbeRequest,
+) -> Result<MonitorProbeResult, String> {
+    let result = dns::monitor::probe_endpoint(request).await;
+    let _ = state.db.insert_uptime_sample(&result);
+    Ok(result)
+}
+
+#[tauri::command]
+pub async fn uptime_get_history(
+    state: State<'_, AnalyticsState>,
+    target: String,
+    hours: Option<u32>,
+) -> Result<UptimeHistoryReport, String> {
+    state.db.load_uptime_history(&target, hours.unwrap_or(24))
+}
+
+#[tauri::command]
+pub async fn uptime_list_targets(
+    state: State<'_, AnalyticsState>,
+) -> Result<Vec<String>, String> {
+    state.db.list_uptime_targets()
+}
+
+#[tauri::command]
+pub async fn uptime_clear_history(
+    state: State<'_, AnalyticsState>,
+    target: String,
+) -> Result<(), String> {
+    state.db.clear_uptime_history(&target)
 }
 
 #[tauri::command]
