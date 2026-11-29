@@ -1,8 +1,8 @@
 # Domain Tools
 
-> **v0.17.0** · Cross-platform desktop DNS, security posture, IP intelligence, watchlist monitoring, and Google Analytics 4 reporting suite built with **Tauri v2**, **React 19**, **TypeScript**, **Rust**, and **SQLite**.
+> **v0.18.0** · Cross-platform desktop DNS, security posture, SEO & performance auditing, IP intelligence, watchlist & uptime monitoring, Google Analytics 4 & Search Console reporting suite built with **Tauri v2**, **React 19**, **TypeScript**, **Rust**, and **SQLite**.
 
-[![Version](https://img.shields.io/badge/version-0.17.0-0ea5e9.svg)](https://github.com/jtstogner/domain-tools/releases)
+[![Version](https://img.shields.io/badge/version-0.18.0-0ea5e9.svg)](https://github.com/jtstogner/domain-tools/releases)
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
 [![Built with Tauri](https://img.shields.io/badge/Tauri-v2-FFC131.svg)](https://v2.tauri.app/)
 
@@ -12,33 +12,42 @@
 
 ## Key Capabilities
 
-### 1. Domain Inspector
+### 1. Command Center, Palette & System Tray
+- **Unified Home Dashboard (`Home`):** Omnibox router (auto-dispatches domain lookups vs. IPv4/IPv6 Deep Scans), 4 live KPI cards, expiring SSL/domain summary, live GA4 site strip, recent alerts, and quick workspace launchers.
+- **Global Command Palette (`Ctrl+K` / `Cmd+K`):** Instant fuzzy launcher for workspaces, inspector tabs, watched/GA4/recent domains, omnibox lookups, theme cycling, webhook settings, GA4 sync, cache clear, and update checks.
+- **System Tray Mode:** Minimize to system tray on close (`Tray` toggle) with live active GA4 user & watchlist alert tooltip counts.
+- **GitHub Release Update Checker:** 12-hour throttled startup check & modal comparing installed semver against the latest release and selecting OS-specific installers.
+
+### 2. Domain Inspector
 - **Multi-Resolver DNS Queries:** Query 17+ record types (`A`, `AAAA`, `CNAME`, `MX`, `TXT`, `NS`, `SOA`, `CAA`, `SRV`, `HTTPS`, `SVCB`, `PTR`, `TLSA`, `SSHFP`, `NAPTR`, `DNSKEY`, `DS`) across Cloudflare, Google, Quad9, System DNS, **DoH**, **DoT**, or custom resolvers.
 - **Propagation & Recursive Delegation Trace:** Side-by-side propagation consensus matrix plus live iterative root → TLD → authoritative delegation tracing and nameserver SOA comparison.
 - **Email & Transport Security Audit:** Recursive **SPF** lookup tree & SPF flattening, **DMARC** policy parsing, multi-selector **DKIM** verification, **DNSSEC** validation, **MTA-STS**, **TLS-RPT**, **BIMI**, **DANE/TLSA**, and live **SMTP STARTTLS / FCrDNS** deliverability probing.
 - **SSL/TLS & Certificate Transparency:** Live handshake inspection, cipher suite & chain validation, SAN extraction, and `crt.sh` CT log issuance history matched against CAA policies.
-- **Domain Health & Remediation:** Automated 100-point health score and letter grade (`A`–`F`), 10+ domain/IP DNSBL spam blacklist checks, prioritized findings, and copyable DNS/header remediation snippets.
-- **Network, Subdomains, Lookalikes, WHOIS & Website Stack:** ASN/BGP & **RPKI ROA** validation, passive subdomain discovery & dangling-CNAME takeover checks, lookalike/typosquatting scanner, TCP port banner probing, RDAP/WHOIS lookup, website tech fingerprinting, cookie/CORS/exposed-file hygiene, **HTTP/3 (Alt-Svc)** detection, BIND zone export, **DNS Diff**, and per-domain **IndexedDB + LRU caching**.
+- **Domain Health, Provider Detection & Guided Remediation:** Automated 100-point health score (`A`–`F`), 10+ DNSBL spam checks, authoritative NS provider detection (Cloudflare, Route 53, GoDaddy, Namecheap, Google Cloud DNS, Azure, DigitalOcean, Vercel) with provider-specific remediation tips & copyable snippets.
+- **SEO, Social Card Preview & Sitemap Inspector:** Canonical tags, robots/meta directives, `hreflang`, **JSON-LD** schema blocks, Google SERP & Facebook/X social preview cards, heading/image audit, and XML `sitemap.xml` sampler.
+- **Performance, Asset Weight & PageSpeed Insights:** HTML TTFB, Brotli/gzip compression, parser-blocking `<script>` detection, concurrent top asset sizing, optional **Google PageSpeed Insights v5** (Mobile Lighthouse scores & Core Web Vitals), and SQLite audit trend history.
+- **DNS IaC & Zone Export + Branded Executive Reports:** Export zones as **BIND**, **Cloudflare Import**, **Terraform (Cloudflare `cloudflare_record`)**, or **Terraform (AWS Route 53 `aws_route53_record`)**, or generate white-labeled HTML/Print-PDF executive audit reports.
+- **Network, Subdomains, Lookalikes, WHOIS & Website Stack:** ASN/BGP & **RPKI ROA** validation, passive subdomain discovery & dangling-CNAME takeover checks, lookalike/typosquatting scanner, TCP port banner probing, RDAP/WHOIS lookup, website tech fingerprinting, cookie/CORS/exposed-file hygiene, **HTTP/3 (Alt-Svc)** detection, **DNS Diff**, and per-domain **IndexedDB + LRU caching**.
 
-### 2. IP Deep Scan
+### 3. IP Deep Scan
 - Inspect any IPv4 or IPv6 literal (automatically routed from the main query bar or 1-click links in Network/Utilities tabs).
 - Aggregates **PTR / FCrDNS**, **ASN / BGP prefix & RPKI ROA**, **RDAP** ownership/abuse contacts, geolocation, Tor exit & **DNSBL** reputation, **Shodan InternetDB** open ports/CVEs/tags, live TCP port & banner probing, TLS certificate inspection, HTTP/HTTPS header probes, and synthesized security posture findings.
 
-### 3. Watchlist & Drift Monitoring
-- Save any domain locally (1-click from History, Bulk Checker, or Inspector) with per-domain check intervals (`1m`–`24h`), pause controls, and notes.
-- Detects drift across `A`/`AAAA`/`MX`/`NS` records, SSL validity & expiry thresholds, SPF/DMARC/DNSSEC posture, registrar/WHOIS expiry, and HTTP status.
-- Alerts via header bell menu, in-app alert banner, desktop notifications, and Web Audio chime, with import/export support.
+### 4. Watchlist, Renewal Calendar & Webhooks
+- **Watchlist & Drift Monitoring:** Save domains with per-domain check intervals (`1m`–`24h`), pause controls, and drift tracking across `A`/`AAAA`/`MX`/`NS` records, SSL validity & expiry, SPF/DMARC/DNSSEC posture, registrar/WHOIS expiry, and HTTP status.
+- **Renewal & Expiration Calendar (`.ics` Export):** Monthly calendar + urgency timeline unifying SSL certificate and domain WHOIS expiration dates across watched and cached domains with one-click `.ics` calendar export.
+- **Webhook Alert Destinations:** Push real-time Watchlist drift, Uptime down, GA4 flagged-page, and visitor arrival events to **Slack**, **Discord**, **Microsoft Teams**, **ntfy.sh**, or generic JSON webhooks.
 
-### 4. Google Analytics 4 (GA4) Reporting & SQLite Archive
-- Available both as a dedicated top-level **Analytics** workspace (multi-domain switcher) and as an **Analytics** sub-tab inside **Domain Inspector**.
+### 5. Google Analytics 4 (GA4) & Search Console Reporting
 - **Per-Domain Auth Saved to SQLite:** Paste your Google Cloud Service Account JSON contents (or load a `.json` file) and numeric GA4 Property ID per domain in **Settings & Auth JSON**, verify with **Test Connection**, and store in local `analytics.db` (`rusqlite` bundled).
 - **Live Realtime & Theme-Aware Geo Map:** Active users (`30m` / `5m`), New vs. Returning (`30m` & today intraday), device breakdown, GA4 token quota tracker with automatic quota-saver throttling, Top Active Pages, and an interactive **World / US** SVG map with numbered visitor pins that adapts to Light, Dark, and System themes.
 - **Daily Visitor Persistence (`new` vs `returning`):** Automatically syncs all enabled domains in the background and merges live sessions into SQLite (`visitor_profiles` + `visitor_steps`), preserving multi-day visitor timelines, stacked daily New vs. Returning trend charts, **By Visitor** / **By Page** grouping, and **CSV / JSON** export.
+- **Google Search Console (`Search Console`):** Reuses the saved service account to fetch clicks, impressions, CTR, average position, top queries, landing pages, and devices (cached 6h in SQLite).
 - **3-Tier Chimes & Flagged Pages:** Distinct Web Audio chimes + desktop alerts + persistent alert log for New Visitors, Returning Visitors ("Boomerang"), and custom Flagged Pages.
 
-### 5. Bulk Checker, Live Monitor & Utilities Suite
+### 6. Bulk Checker, Live Monitor (SQLite SLA) & Utilities Suite
 - **Bulk Checker:** Concurrent DNS/SSL/email/WHOIS checks across lists of domains with 1-click Watchlist saving.
-- **Live Monitor:** Continuous HTTPS, TCP, or DNS latency/uptime probing with rolling history.
+- **Live Monitor & Persistent SQLite SLA:** Continuous HTTPS, TCP, or DNS probing persisted to `uptime_samples` with **24h / 7d / 30d SLA** percentages, P95 latency, downtime incident ranges, and webhook outage alerts.
 - **Utilities (11 Tools):** CIDR Calculator, Standalone DNSBL Checker, DMARC XML Report Viewer, Email Header Analyzer, PEM / X.509 / CSR Decoder, DNS Record Builder, `robots.txt` Tester, Security Headers Analyzer, TLD Availability Checker, DNS TTL Planner, and Saved Cache Manager.
 
 ---

@@ -8,7 +8,6 @@ import {
   Bookmark,
   Clock,
   Command,
-  Copy,
   Database,
   Download,
   FileCode2,
@@ -79,9 +78,9 @@ import { WatchlistPanel } from "./components/WatchlistPanel";
 import { WebhooksModal } from "./components/WebhooksModal";
 import { WebsitePanel } from "./components/WebsitePanel";
 import { WhoisPanel } from "./components/WhoisPanel";
+import { ZoneExportPanel } from "./components/ZoneExportPanel";
 import {
   checkAppUpdate,
-  copyToClipboard,
   queryDomain,
   recheckSecurity,
   runBulkCheck,
@@ -108,7 +107,6 @@ import {
   setCacheTtlSetting,
   updateCachedSecurity,
 } from "./lib/domainCache";
-import { formatAsZoneFile } from "./lib/export";
 import { type ThemePreference, useTheme } from "./lib/theme";
 import {
   computeDrifts,
@@ -1428,11 +1426,6 @@ export function App() {
       kind: "live" as const,
     };
   }, [report, reportCachedAt, cacheTtl, isReportFromCache, cachedDomainsMap]);
-
-  const zoneOutput = useMemo(
-    () => (report ? formatAsZoneFile(report, selectedResolverId) : ""),
-    [report, selectedResolverId],
-  );
 
   return (
     <div className="flex h-screen w-screen overflow-hidden bg-canvas text-ink">
@@ -2782,27 +2775,11 @@ export function App() {
                     )}
 
                     {activeTab === "zone" && (
-                      <div className="overflow-hidden rounded-xl border border-line bg-surface">
-                        <div className="flex items-center justify-between border-b border-line bg-surface-alt px-4 py-2.5">
-                          <span className="text-xs font-medium text-ink-secondary">
-                            BIND Zone Style Output
-                          </span>
-                          <button
-                            type="button"
-                            onClick={async () => {
-                              await copyToClipboard(zoneOutput);
-                              notify("Copied zone output");
-                            }}
-                            className="inline-flex items-center gap-1.5 rounded-md border border-line-strong bg-surface px-2.5 py-1 text-xs text-ink-secondary hover:border-sky-500/50 hover:text-sky-600 dark:hover:text-sky-300"
-                          >
-                            <Copy className="h-3.5 w-3.5" />
-                            Copy Zone
-                          </button>
-                        </div>
-                        <pre className="overflow-x-auto p-4 font-mono text-xs leading-relaxed text-ink">
-                          {zoneOutput}
-                        </pre>
-                      </div>
+                      <ZoneExportPanel
+                        report={report}
+                        selectedResolverId={selectedResolverId}
+                        onNotify={notify}
+                      />
                     )}
                   </div>
                 )}

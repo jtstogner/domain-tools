@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 import { useMemo, useState } from "react";
 import { copyToClipboard, saveExport } from "../lib/api";
+import { detectDnsProvider } from "../lib/dnsIacExport";
 import { formatAsAuditHtml, formatAsAuditMarkdown } from "../lib/export";
 import type {
   BlacklistEntry,
@@ -228,6 +229,8 @@ export function DomainHealthPanel({
     return Array.from(map.entries());
   }, [health.checks]);
 
+  const dnsProvider = useMemo(() => detectDnsProvider(report), [report]);
+
   const filteredChecks = useMemo(() => {
     return health.checks.filter((c) => {
       if (checkFilter === "fix") return c.status === "fail" || c.status === "warn";
@@ -399,14 +402,52 @@ export function DomainHealthPanel({
                 </span>
               </div>
               <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-surface-alt">
-                <div
-                  className={`h-full rounded-full ${barTone}`}
-                  style={{ width: `${pct}%` }}
-                />
+                  <div
+                    className={`h-full rounded-full ${barTone}`}
+                    style={{ width: `${pct}%` }}
+                  />
+                </div>
               </div>
+            );
+          })}
+        </div>
+
+      {/* Provider-Specific Guided Remediation */}
+      <div className="rounded-xl border border-line bg-surface p-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Wrench className="h-4 w-4 text-sky-600 dark:text-sky-400" />
+            <div>
+              <h3 className="text-xs font-semibold text-ink">
+                Detected DNS Provider: {dnsProvider.name}
+              </h3>
+              {dnsProvider.nsMatch && (
+                <p className="font-mono text-[10px] text-ink-muted">
+                  Authoritative NS match: {dnsProvider.nsMatch}
+                </p>
+              )}
             </div>
-          );
-        })}
+          </div>
+          {dnsProvider.consoleUrl && (
+            <a
+              href={dnsProvider.consoleUrl}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex items-center gap-1 rounded-lg border border-line bg-surface-alt px-2.5 py-1 text-[11px] font-medium text-sky-600 hover:border-sky-500/40 dark:text-sky-400"
+            >
+              Open DNS Console
+              <ExternalLink className="h-3 w-3" />
+            </a>
+          )}
+        </div>
+        <ul className="mt-2.5 space-y-1 text-xs text-ink-secondary">
+          {dnsProvider.tips.map((tip, i) => (
+            <li key={i} className="flex items-start gap-2">
+              <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-sky-500" />
+              <span>{tip}</span>
+            </li>
+          ))}
+        </ul>
       </div>
 
       {/* Prioritized "Fix First" Action Plan */}
