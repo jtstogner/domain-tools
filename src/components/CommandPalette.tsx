@@ -7,6 +7,7 @@ import {
   Gauge,
   Globe2,
   Layers,
+  LayoutDashboard,
   ListChecks,
   Minimize2,
   Radar,
@@ -133,6 +134,7 @@ export function CommandPalette({
     }
 
     const workspaces: [string, string, string, typeof Command][] = [
+      ["home", "Workspace: Home Dashboard", "Overview KPIs, expirations, alerts & omnibox", LayoutDashboard],
       ["inspector", "Workspace: Domain Inspector", "DNS records, health, TLS, WHOIS, SEO & perf", Globe2],
       ["ip-scan", "Workspace: IP Deep Scan", "IPv4/IPv6 rDNS, BGP prefix, RPKI, Shodan InternetDB", Radar],
       ["watchlist", "Workspace: Watchlist & Calendar", "Monitored domains, drift alerts, expiry calendar", Bookmark],

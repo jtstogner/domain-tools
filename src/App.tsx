@@ -18,6 +18,7 @@ import {
   Globe2,
   HeartPulse,
   Layers,
+  LayoutDashboard,
   ListChecks,
   Lock,
   Minimize2,
@@ -51,6 +52,7 @@ import { DnsTracePanel } from "./components/DnsTracePanel";
 import { DomainHealthPanel } from "./components/DomainHealthPanel";
 import { ExportMenu } from "./components/ExportMenu";
 import { HistorySidebar } from "./components/HistorySidebar";
+import { HomeDashboardPanel } from "./components/HomeDashboardPanel";
 import { IpDeepScanPanel } from "./components/IpDeepScanPanel";
 import { LiveMonitorPanel } from "./components/LiveMonitorPanel";
 import { NetworkPanel } from "./components/NetworkPanel";
@@ -153,6 +155,7 @@ import type {
 } from "./types/dns";
 
 type WorkspaceMode =
+  | "home"
   | "inspector"
   | "ip-scan"
   | "watchlist"
@@ -1445,6 +1448,7 @@ export function App() {
           >
             {(
               [
+                ["home", "Home", LayoutDashboard],
                 ["inspector", "Domain Inspector", Globe2],
                 ["ip-scan", "IP Deep Scan", Radar],
                 ["watchlist", "Watchlist", Bookmark],
@@ -1775,6 +1779,30 @@ export function App() {
                   </button>
                 </div>
               </div>
+            )}
+
+            {workspace === "home" && (
+              <HomeDashboardPanel
+                onInspectDomain={(d) => {
+                  setWorkspace("inspector");
+                  setDomain(d);
+                  void runLookup(d, { fromNavigation: true });
+                }}
+                onDeepScanIp={handleDeepScanIp}
+                onSwitchWorkspace={(ws) => setWorkspace(ws)}
+                onOpenAnalyticsDomain={(d) => {
+                  setSelectedAnalyticsDomain(d);
+                  setWorkspace("analytics");
+                }}
+                watchlist={watchlist}
+                watchlistAlerts={watchlistAlerts}
+                analyticsDomains={analyticsDomains}
+                analyticsSnapshots={analyticsSnapshots}
+                history={history}
+                cacheCount={cacheCount}
+                onOpenCommandPalette={() => setCommandPaletteOpen(true)}
+                onOpenWebhooks={() => setWebhooksModalOpen(true)}
+              />
             )}
 
             {workspace === "ip-scan" && (
