@@ -7,6 +7,7 @@ import {
   Bell,
   Bookmark,
   Clock,
+  Command,
   Copy,
   Database,
   FileCode2,
@@ -44,6 +45,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { BulkCheckerPanel } from "./components/BulkCheckerPanel";
 import { AnalyticsPanel } from "./components/AnalyticsPanel";
 import { ClientReportModal } from "./components/ClientReportModal";
+import { CommandPalette } from "./components/CommandPalette";
 import { DnsDiffPanel } from "./components/DnsDiffPanel";
 import { DnsTracePanel } from "./components/DnsTracePanel";
 import { DomainHealthPanel } from "./components/DomainHealthPanel";
@@ -303,6 +305,7 @@ export function App() {
   const [ipScanNonce, setIpScanNonce] = useState(0);
   const [clientReportOpen, setClientReportOpen] = useState(false);
   const [webhooksModalOpen, setWebhooksModalOpen] = useState(false);
+  const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
   const [minimizeToTray, setMinimizeToTrayState] = useState<boolean>(() => {
     try {
       return localStorage.getItem("domain_tools_minimize_to_tray_v1") === "1";
@@ -774,6 +777,17 @@ export function App() {
   useEffect(() => {
     void setMinimizeToTray(minimizeToTray).catch(() => {});
   }, [minimizeToTray]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setCommandPaletteOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
 
   useEffect(() => {
     const activeSnap = selectedAnalyticsDomain
@@ -1610,6 +1624,16 @@ export function App() {
                 </div>
               )}
             </div>
+
+            <button
+              type="button"
+              onClick={() => setCommandPaletteOpen(true)}
+              title="Command Palette (Ctrl+K / Cmd+K)"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-line-strong bg-surface-alt px-2 py-1.5 text-[11px] font-medium text-ink-muted transition hover:text-ink"
+            >
+              <Command className="h-3.5 w-3.5" />
+              <span className="hidden xl:inline font-mono">Ctrl+K</span>
+            </button>
 
             <button
               type="button"
@@ -2714,6 +2738,52 @@ export function App() {
           onNotify={notify}
         />
       )}
+
+      <CommandPalette
+        isOpen={commandPaletteOpen}
+        onClose={() => setCommandPaletteOpen(false)}
+        onInspectDomain={(d) => {
+          setWorkspace("inspector");
+          setDomain(d);
+          void runLookup(d, { fromNavigation: true });
+        }}
+        onDeepScanIp={handleDeepScanIp}
+        onSwitchWorkspace={(ws) => setWorkspace(ws as WorkspaceMode)}
+        onSelectInspectorTab={(tab) => {
+          setWorkspace("inspector");
+          setActiveTab(tab as ActiveTab);
+        }}
+        hasReport={Boolean(report)}
+        recentDomains={history.map((h) => h.domain)}
+        watchlistDomains={watchlist.map((w) => w.domain)}
+        analyticsDomains={analyticsDomains.map((d) => d.domain)}
+        onToggleTheme={() => {
+          const order: ThemePreference[] = ["system", "light", "dark"];
+          const next = order[(order.indexOf(preference) + 1) % order.length];
+          setPreference(next);
+          notify(`Theme switched to ${next}`);
+        }}
+        onToggleTray={() => {
+          const next = !minimizeToTray;
+          setMinimizeToTrayState(next);
+          try {
+            localStorage.setItem(
+              "domain_tools_minimize_to_tray_v1",
+              next ? "1" : "0",
+            );
+          } catch {
+            // ignore
+          }
+          notify(
+            next
+              ? "Close button will minimize to system tray"
+              : "Close button will quit app",
+          );
+        }}
+        onOpenWebhooks={() => setWebhooksModalOpen(true)}
+        onSyncAnalytics={() => void handleSyncAllAnalytics()}
+        onClearCache={() => void handleClearCache()}
+      />
 
       {toast && (
         <div className="fixed bottom-4 right-4 z-50 rounded-lg border border-sky-500/40 bg-surface px-3.5 py-2 text-xs font-medium text-sky-700 shadow-xl shadow-slate-900/10 dark:text-sky-200 dark:shadow-black/50">
