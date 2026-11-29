@@ -1323,6 +1323,20 @@ export function App() {
             fromNavigation: !opts?.forceRefresh,
           });
         }}
+        onRemoveHistoryItem={(targetDomain) => {
+          setHistory((prev) => {
+            const next = prev.filter(
+              (h) => h.domain.toLowerCase() !== targetDomain.toLowerCase(),
+            );
+            if (next.length === 0) {
+              localStorage.removeItem(HISTORY_KEY);
+            } else {
+              localStorage.setItem(HISTORY_KEY, JSON.stringify(next));
+            }
+            return next;
+          });
+          notify(`Removed ${targetDomain} from recent lookups`);
+        }}
         onClearHistory={() => {
           setHistory([]);
           localStorage.removeItem(HISTORY_KEY);

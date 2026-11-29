@@ -6,6 +6,7 @@ import {
   History,
   RefreshCw,
   Trash2,
+  X,
   Zap,
 } from "lucide-react";
 import type { HistoryEntry } from "../types/dns";
@@ -28,6 +29,7 @@ interface HistorySidebarProps {
   collapsed: boolean;
   onToggleCollapse: () => void;
   onSelectDomain: (domain: string, options?: { forceRefresh?: boolean }) => void;
+  onRemoveHistoryItem: (domain: string) => void;
   onClearHistory: () => void;
   cachedDomains?: Record<string, { cachedAt: number; fresh: boolean }>;
   cacheCount?: number;
@@ -42,6 +44,7 @@ export function HistorySidebar({
   collapsed,
   onToggleCollapse,
   onSelectDomain,
+  onRemoveHistoryItem,
   onClearHistory,
   cachedDomains,
   cacheCount = 0,
@@ -193,9 +196,19 @@ export function HistorySidebar({
                     type="button"
                     onClick={() => onSelectDomain(item.domain, { forceRefresh: true })}
                     title={`Force fresh lookup for ${item.domain}`}
-                    className="flex shrink-0 items-center justify-center rounded-r-lg px-1.5 text-ink-muted opacity-0 transition hover:bg-surface hover:text-sky-600 group-hover:opacity-100 focus:opacity-100 dark:hover:text-sky-300"
+                    className="flex shrink-0 items-center justify-center px-1.5 text-ink-muted opacity-0 transition hover:bg-surface hover:text-sky-600 group-hover:opacity-100 focus:opacity-100 dark:hover:text-sky-300"
                   >
                     <RefreshCw className="h-3 w-3" />
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => onRemoveHistoryItem(item.domain)}
+                    title={`Remove ${item.domain} from recent lookups`}
+                    aria-label={`Remove ${item.domain} from recent lookups`}
+                    className="flex shrink-0 items-center justify-center rounded-r-lg px-1.5 text-ink-muted opacity-0 transition hover:bg-surface hover:text-rose-600 group-hover:opacity-100 focus:opacity-100 dark:hover:text-rose-300"
+                  >
+                    <X className="h-3 w-3" />
                   </button>
                 </div>
               );
