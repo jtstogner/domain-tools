@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { save } from "@tauri-apps/plugin-dialog";
 import type {
+  AppUpdateInfo,
   BulkDomainResult,
   CtHistoryReport,
   DnsOnlyResult,
@@ -244,6 +245,10 @@ export async function getPerformanceHistory(
     domain,
     limit,
   });
+}
+
+export async function checkAppUpdate(): Promise<AppUpdateInfo> {
+  return invoke<AppUpdateInfo>("check_app_update");
 }
 
 export async function saveExport(

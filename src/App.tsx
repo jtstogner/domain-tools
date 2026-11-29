@@ -10,6 +10,7 @@ import {
   Command,
   Copy,
   Database,
+  Download,
   FileCode2,
   FileDiff,
   FileSearch,
@@ -72,12 +73,14 @@ import { SeoPanel } from "./components/SeoPanel";
 import { SubdomainsPanel } from "./components/SubdomainsPanel";
 import { TlsPanel } from "./components/TlsPanel";
 import { TyposquatPanel } from "./components/TyposquatPanel";
+import { UpdateModal } from "./components/UpdateModal";
 import { UtilitiesPanel } from "./components/UtilitiesPanel";
 import { WatchlistPanel } from "./components/WatchlistPanel";
 import { WebhooksModal } from "./components/WebhooksModal";
 import { WebsitePanel } from "./components/WebsitePanel";
 import { WhoisPanel } from "./components/WhoisPanel";
 import {
+  checkAppUpdate,
   copyToClipboard,
   queryDomain,
   recheckSecurity,
@@ -146,6 +149,7 @@ import type {
   AnalyticsRealtimeSnapshot,
 } from "./types/analytics";
 import type {
+  AppUpdateInfo,
   BulkDomainResult,
   DnsQueryReport,
   HistoryEntry,
@@ -309,6 +313,10 @@ export function App() {
   const [clientReportOpen, setClientReportOpen] = useState(false);
   const [webhooksModalOpen, setWebhooksModalOpen] = useState(false);
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
+  const [updateModalOpen, setUpdateModalOpen] = useState(false);
+  const [updateInfo, setUpdateInfo] = useState<AppUpdateInfo | null>(null);
+  const [checkingUpdates, setCheckingUpdates] = useState(false);
+  const [updateError, setUpdateError] = useState<string | null>(null);
   const [minimizeToTray, setMinimizeToTrayState] = useState<boolean>(() => {
     try {
       return localStorage.getItem("domain_tools_minimize_to_tray_v1") === "1";
@@ -791,6 +799,47 @@ export function App() {
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, []);
+
+  const runUpdateCheck = useCallback(async (silent = false) => {
+    setCheckingUpdates(true);
+    setUpdateError(null);
+    try {
+      const info = await checkAppUpdate();
+      setUpdateInfo(info);
+      try {
+        localStorage.setItem(
+          "domain_tools_last_update_check_v1",
+          String(Date.now()),
+        );
+      } catch {
+        // ignore storage errors
+      }
+    } catch (err) {
+      if (!silent) {
+        setUpdateError(String(err));
+      }
+    } finally {
+      setCheckingUpdates(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    const TWELVE_HOURS_MS = 12 * 60 * 60 * 1000;
+    let lastChecked = 0;
+    try {
+      lastChecked = Number(
+        localStorage.getItem("domain_tools_last_update_check_v1") ?? "0",
+      );
+    } catch {
+      lastChecked = 0;
+    }
+    if (Date.now() - lastChecked >= TWELVE_HOURS_MS) {
+      const t = window.setTimeout(() => {
+        void runUpdateCheck(true);
+      }, 3000);
+      return () => window.clearTimeout(t);
+    }
+  }, [runUpdateCheck]);
 
   useEffect(() => {
     const activeSnap = selectedAnalyticsDomain
@@ -1638,6 +1687,18 @@ export function App() {
               <Command className="h-3.5 w-3.5" />
               <span className="hidden xl:inline font-mono">Ctrl+K</span>
             </button>
+
+            {updateInfo?.update_available && (
+              <button
+                type="button"
+                onClick={() => setUpdateModalOpen(true)}
+                title={`Update available: v${updateInfo.latest_version}`}
+                className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-2 py-1.5 text-[11px] font-semibold text-emerald-700 transition hover:bg-emerald-500/25 dark:text-emerald-300"
+              >
+                <Download className="h-3.5 w-3.5" />
+                <span>v{updateInfo.latest_version}</span>
+              </button>
+            )}
 
             <button
               type="button"
@@ -2811,7 +2872,21 @@ export function App() {
         onOpenWebhooks={() => setWebhooksModalOpen(true)}
         onSyncAnalytics={() => void handleSyncAllAnalytics()}
         onClearCache={() => void handleClearCache()}
+        onCheckUpdates={() => {
+          setUpdateModalOpen(true);
+          void runUpdateCheck(false);
+        }}
       />
+
+      {updateModalOpen && (
+        <UpdateModal
+          info={updateInfo}
+          checking={checkingUpdates}
+          error={updateError}
+          onCheckAgain={() => void runUpdateCheck(false)}
+          onClose={() => setUpdateModalOpen(false)}
+        />
+      )}
 
       {toast && (
         <div className="fixed bottom-4 right-4 z-50 rounded-lg border border-sky-500/40 bg-surface px-3.5 py-2 text-xs font-medium text-sky-700 shadow-xl shadow-slate-900/10 dark:text-sky-200 dark:shadow-black/50">

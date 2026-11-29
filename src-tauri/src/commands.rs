@@ -517,3 +517,10 @@ pub async fn get_performance_history(
 ) -> Result<Vec<PerfHistoryPoint>, String> {
     state.db.load_perf_history(&domain, limit.unwrap_or(20))
 }
+
+#[tauri::command]
+pub async fn check_app_update(
+    state: State<'_, AnalyticsState>,
+) -> Result<crate::updater::AppUpdateInfo, String> {
+    crate::updater::check_github_release(&state.http).await
+}

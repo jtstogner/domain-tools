@@ -1,8 +1,8 @@
 # Domain Tools
 
-> **v0.16.0** · Cross-platform desktop DNS, security posture, IP intelligence, watchlist monitoring, and Google Analytics 4 reporting suite built with **Tauri v2**, **React 19**, **TypeScript**, **Rust**, and **SQLite**.
+> **v0.17.0** · Cross-platform desktop DNS, security posture, IP intelligence, watchlist monitoring, and Google Analytics 4 reporting suite built with **Tauri v2**, **React 19**, **TypeScript**, **Rust**, and **SQLite**.
 
-[![Version](https://img.shields.io/badge/version-0.16.0-0ea5e9.svg)](https://github.com/jtstogner/domain-tools/releases)
+[![Version](https://img.shields.io/badge/version-0.17.0-0ea5e9.svg)](https://github.com/jtstogner/domain-tools/releases)
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
 [![Built with Tauri](https://img.shields.io/badge/Tauri-v2-FFC131.svg)](https://v2.tauri.app/)
 

@@ -2,6 +2,7 @@ pub mod analytics;
 mod commands;
 pub mod dns;
 pub mod models;
+pub mod updater;
 pub mod webhooks;
 
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -135,7 +136,8 @@ pub fn run() {
             commands::webhooks_test,
             commands::webhooks_dispatch,
             commands::run_performance_audit,
-            commands::get_performance_history
+            commands::get_performance_history,
+            commands::check_app_update
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

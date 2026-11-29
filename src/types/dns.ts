@@ -1208,3 +1208,15 @@ export interface PerformanceAuditReport {
   findings: PerfFinding[];
   error: string | null;
 }
+
+export interface AppUpdateInfo {
+  current_version: string;
+  latest_version: string;
+  update_available: boolean;
+  release_name: string;
+  release_url: string;
+  download_url: string | null;
+  published_at: string | null;
+  notes: string;
+  checked_at: string;
+}
