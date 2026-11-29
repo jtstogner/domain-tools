@@ -14,7 +14,8 @@ use crate::models::{
     IpDeepScanReport, MonitorProbeRequest, MonitorProbeResult, PemDecodeReport, PortScanReport,
     QueryRequest, RedirectReport, RobotsFetchResult, SecurityReport, SeoAuditReport,
     SmtpDeliverabilityReport, StandaloneDnsblReport, TldAvailabilityReport, TlsReport,
-    TracerouteReport, TyposquatReport, UptimeHistoryReport,
+    TracerouteReport, TyposquatReport, UptimeHistoryReport, WebhookDispatchResult, WebhookEndpoint,
+    WebhookEndpointInput,
 };
 
 #[tauri::command]
@@ -427,4 +428,64 @@ pub async fn analytics_save_gsc_site_url(
     site_url: Option<String>,
 ) -> Result<(), String> {
     state.db.set_gsc_site_url(&domain, site_url.as_deref())
+}
+
+#[tauri::command]
+pub async fn webhooks_list(
+    state: State<'_, AnalyticsState>,
+) -> Result<Vec<WebhookEndpoint>, String> {
+    state.db.list_webhooks()
+}
+
+#[tauri::command]
+pub async fn webhooks_save(
+    state: State<'_, AnalyticsState>,
+    input: WebhookEndpointInput,
+) -> Result<WebhookEndpoint, String> {
+    state.db.upsert_webhook(input)
+}
+
+#[tauri::command]
+pub async fn webhooks_delete(
+    state: State<'_, AnalyticsState>,
+    id: i64,
+) -> Result<(), String> {
+    state.db.delete_webhook(id)
+}
+
+#[tauri::command]
+pub async fn webhooks_test(
+    state: State<'_, AnalyticsState>,
+    id: i64,
+) -> Result<WebhookDispatchResult, String> {
+    let endpoint = state.db.get_webhook(id)?;
+    Ok(crate::webhooks::send_webhook(
+        &state.http,
+        &state.db,
+        &endpoint,
+        "test",
+        "Domain Tools Webhook Test",
+        "Test notification from Domain Tools — webhook integration is active.",
+        "info",
+    )
+    .await)
+}
+
+#[tauri::command]
+pub async fn webhooks_dispatch(
+    state: State<'_, AnalyticsState>,
+    event_type: String,
+    title: String,
+    body: String,
+    severity: Option<String>,
+) -> Result<Vec<WebhookDispatchResult>, String> {
+    crate::webhooks::dispatch_event(
+        &state.http,
+        &state.db,
+        &event_type,
+        &title,
+        &body,
+        severity.as_deref().unwrap_or("info"),
+    )
+    .await
 }

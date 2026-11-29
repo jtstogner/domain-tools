@@ -23,6 +23,9 @@ import type {
   TracerouteReport,
   TyposquatReport,
   UptimeHistoryReport,
+  WebhookDispatchResult,
+  WebhookEndpoint,
+  WebhookEndpointInput,
 } from "../types/dns";
 
 function isTauriRuntime(): boolean {
@@ -185,6 +188,38 @@ export async function getMinimizeToTray(): Promise<boolean> {
 export async function updateTrayTooltip(tooltip: string): Promise<void> {
   if (!isTauriRuntime()) return;
   return invoke<void>("update_tray_tooltip", { tooltip });
+}
+
+export async function webhooksList(): Promise<WebhookEndpoint[]> {
+  return invoke<WebhookEndpoint[]>("webhooks_list");
+}
+
+export async function webhooksSave(
+  input: WebhookEndpointInput
+): Promise<WebhookEndpoint> {
+  return invoke<WebhookEndpoint>("webhooks_save", { input });
+}
+
+export async function webhooksDelete(id: number): Promise<void> {
+  return invoke<void>("webhooks_delete", { id });
+}
+
+export async function webhooksTest(id: number): Promise<WebhookDispatchResult> {
+  return invoke<WebhookDispatchResult>("webhooks_test", { id });
+}
+
+export async function webhooksDispatch(
+  eventType: string,
+  title: string,
+  body: string,
+  severity: "info" | "warning" | "critical" = "info"
+): Promise<WebhookDispatchResult[]> {
+  return invoke<WebhookDispatchResult[]>("webhooks_dispatch", {
+    eventType,
+    title,
+    body,
+    severity,
+  });
 }
 
 export async function saveExport(

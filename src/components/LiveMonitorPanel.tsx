@@ -14,6 +14,7 @@ import {
   uptimeClearHistory,
   uptimeGetHistory,
   uptimeListTargets,
+  webhooksDispatch,
 } from "../lib/api";
 import type {
   MonitorProbeResult,
@@ -52,6 +53,7 @@ export function LiveMonitorPanel({ initialTarget }: LiveMonitorPanelProps) {
   const [savedTargets, setSavedTargets] = useState<string[]>([]);
 
   const inFlightRef = useRef(false);
+  const lastStatusRef = useRef<string | null>(null);
 
   const refreshSavedHistory = useCallback(
     async (tgt: string, hrs: number) => {
@@ -95,6 +97,15 @@ export function LiveMonitorPanel({ initialTarget }: LiveMonitorPanelProps) {
         record_type: mode === "dns" ? recordType : null,
       });
       setSamples((prev) => [...prev, result].slice(-MAX_SAMPLES));
+      if (result.status === "down" && lastStatusRef.current !== "down") {
+        void webhooksDispatch(
+          "uptime_down",
+          `Uptime Down: ${cleanTarget}`,
+          `${mode.toUpperCase()} probe to ${cleanTarget} failed: ${result.error ?? result.summary}`,
+          "critical",
+        ).catch(() => {});
+      }
+      lastStatusRef.current = result.status;
       void refreshSavedHistory(cleanTarget, historyHours);
     } catch (err) {
       const fallback: MonitorProbeResult = {
@@ -113,6 +124,15 @@ export function LiveMonitorPanel({ initialTarget }: LiveMonitorPanelProps) {
         error: String(err),
       };
       setSamples((prev) => [...prev, fallback].slice(-MAX_SAMPLES));
+      if (lastStatusRef.current !== "down") {
+        void webhooksDispatch(
+          "uptime_down",
+          `Uptime Down: ${cleanTarget}`,
+          `${mode.toUpperCase()} probe to ${cleanTarget} failed: ${String(err)}`,
+          "critical",
+        ).catch(() => {});
+      }
+      lastStatusRef.current = "down";
     } finally {
       inFlightRef.current = false;
       setProbing(false);

@@ -1110,3 +1110,33 @@ export interface SeoAuditReport {
   findings: SeoFinding[];
   error: string | null;
 }
+
+export interface WebhookEndpointInput {
+  id?: number | null;
+  name: string;
+  provider: "slack" | "discord" | "teams" | "ntfy" | "generic";
+  url: string;
+  enabled: boolean;
+  events: string[];
+}
+
+export interface WebhookEndpoint {
+  id: number;
+  name: string;
+  provider: string;
+  url: string;
+  enabled: boolean;
+  events: string[];
+  last_status: string | null;
+  last_sent_at: string | null;
+  created_at: string;
+}
+
+export interface WebhookDispatchResult {
+  endpoint_id: number;
+  endpoint_name: string;
+  provider: string;
+  ok: boolean;
+  status_code: number | null;
+  error: string | null;
+}

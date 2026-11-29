@@ -34,6 +34,7 @@ import {
   Sparkles,
   Sun,
   Trash2,
+  Webhook,
   Wrench,
   X,
   Zap,
@@ -67,6 +68,7 @@ import { TlsPanel } from "./components/TlsPanel";
 import { TyposquatPanel } from "./components/TyposquatPanel";
 import { UtilitiesPanel } from "./components/UtilitiesPanel";
 import { WatchlistPanel } from "./components/WatchlistPanel";
+import { WebhooksModal } from "./components/WebhooksModal";
 import { WebsitePanel } from "./components/WebsitePanel";
 import { WhoisPanel } from "./components/WhoisPanel";
 import {
@@ -76,6 +78,7 @@ import {
   runBulkCheck,
   setMinimizeToTray,
   updateTrayTooltip,
+  webhooksDispatch,
 } from "./lib/api";
 import {
   buildOptionsKey,
@@ -296,6 +299,7 @@ export function App() {
   const [ipScanTarget, setIpScanTarget] = useState<string>("");
   const [ipScanNonce, setIpScanNonce] = useState(0);
   const [clientReportOpen, setClientReportOpen] = useState(false);
+  const [webhooksModalOpen, setWebhooksModalOpen] = useState(false);
   const [minimizeToTray, setMinimizeToTrayState] = useState<boolean>(() => {
     try {
       return localStorage.getItem("domain_tools_minimize_to_tray_v1") === "1";
@@ -533,6 +537,13 @@ export function App() {
             );
           }
 
+          void webhooksDispatch(
+            "watchlist_drift",
+            "Domain Tools Watchlist Drift",
+            summaryBody,
+            "warning",
+          ).catch(() => {});
+
           notify(`Watchlist alert: ${summaryBody}`);
         } else if (source === "manual") {
           if (totalDrifts > 0) {
@@ -703,6 +714,12 @@ export function App() {
             `${hit.page_title} from ${hit.location_name}`,
             () => setWorkspace("analytics"),
           );
+          void webhooksDispatch(
+            "ga4_flagged_page",
+            `${cfg.domain} — Flagged Page Hit`,
+            `${hit.page_title} visited from ${hit.location_name}`,
+            "warning",
+          ).catch(() => {});
         } else if (res.new_user_arrived || res.returning_user_arrived) {
           const kind = res.returning_user_arrived ? "Returning" : "New";
           sendAnalyticsDesktopNotification(
@@ -710,6 +727,12 @@ export function App() {
             `${res.snapshot.active_users} active user(s) on site`,
             () => setWorkspace("analytics"),
           );
+          void webhooksDispatch(
+            "ga4_visitor",
+            `${cfg.domain} — ${kind} Visitor`,
+            `${res.snapshot.active_users} active user(s) on site`,
+            "info",
+          ).catch(() => {});
         }
       } catch {
         await refreshAnalyticsDomains();
@@ -1584,6 +1607,16 @@ export function App() {
                 </div>
               )}
             </div>
+
+            <button
+              type="button"
+              onClick={() => setWebhooksModalOpen(true)}
+              title="Configure Webhook Alert Destinations (Slack, Discord, Teams, ntfy)"
+              className="inline-flex items-center gap-1 rounded-lg border border-line-strong bg-surface-alt px-2 py-1.5 text-[11px] font-medium text-ink-muted transition hover:text-ink"
+            >
+              <Webhook className="h-3.5 w-3.5" />
+              <span className="hidden xl:inline">Webhooks</span>
+            </button>
 
             <button
               type="button"
@@ -2636,6 +2669,13 @@ export function App() {
           report={report}
           seoReport={activeSubResults.seo}
           onClose={() => setClientReportOpen(false)}
+          onNotify={notify}
+        />
+      )}
+
+      {webhooksModalOpen && (
+        <WebhooksModal
+          onClose={() => setWebhooksModalOpen(false)}
           onNotify={notify}
         />
       )}

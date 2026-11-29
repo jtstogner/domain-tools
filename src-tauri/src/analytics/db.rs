@@ -15,7 +15,8 @@ use super::models::{
     AnalyticsVisitorProfile, AnalyticsVisitorStep, GscReport,
 };
 use crate::models::{
-    MonitorProbeResult, UptimeHistoryReport, UptimeIncident, UptimeSampleRecord,
+    MonitorProbeResult, UptimeHistoryReport, UptimeIncident, UptimeSampleRecord, WebhookEndpoint,
+    WebhookEndpointInput,
 };
 
 pub struct AnalyticsDb {
@@ -229,6 +230,18 @@ impl AnalyticsDb {
                 summary TEXT NOT NULL,
                 error TEXT,
                 checked_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS webhook_endpoints (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT NOT NULL,
+                provider TEXT NOT NULL,
+                url TEXT NOT NULL,
+                enabled INTEGER NOT NULL DEFAULT 1,
+                events_json TEXT NOT NULL,
+                last_sent_at TEXT,
+                last_status TEXT,
+                created_at TEXT NOT NULL
             );
 
             CREATE INDEX IF NOT EXISTS idx_profiles_prop_date
@@ -1545,6 +1558,134 @@ impl AnalyticsDb {
         let conn = self.lock_conn()?;
         conn.execute("DELETE FROM uptime_samples WHERE target = ?1", params![clean])
             .map_err(|e| format!("Failed clearing uptime history: {e}"))?;
+        Ok(())
+    }
+
+    pub fn list_webhooks(&self) -> Result<Vec<WebhookEndpoint>, String> {
+        let conn = self.lock_conn()?;
+        let mut stmt = conn
+            .prepare(
+                r#"
+                SELECT id, name, provider, url, enabled, events_json, last_sent_at, last_status, created_at
+                FROM webhook_endpoints
+                ORDER BY id ASC
+                "#,
+            )
+            .map_err(|e| format!("Failed preparing webhook query: {e}"))?;
+        let rows = stmt
+            .query_map([], |r| {
+                let events_raw: String = r.get(5)?;
+                let events: Vec<String> = serde_json::from_str(&events_raw).unwrap_or_default();
+                Ok(WebhookEndpoint {
+                    id: r.get(0)?,
+                    name: r.get(1)?,
+                    provider: r.get(2)?,
+                    url: r.get(3)?,
+                    enabled: r.get::<_, i64>(4)? != 0,
+                    events,
+                    last_sent_at: r.get(6)?,
+                    last_status: r.get(7)?,
+                    created_at: r.get(8)?,
+                })
+            })
+            .map_err(|e| format!("Failed querying webhooks: {e}"))?;
+        let mut out = Vec::new();
+        for item in rows {
+            out.push(item.map_err(|e| format!("Failed reading webhook row: {e}"))?);
+        }
+        Ok(out)
+    }
+
+    pub fn get_webhook(&self, id: i64) -> Result<WebhookEndpoint, String> {
+        self.list_webhooks()?
+            .into_iter()
+            .find(|w| w.id == id)
+            .ok_or_else(|| format!("Webhook endpoint #{id} not found"))
+    }
+
+    pub fn upsert_webhook(&self, input: WebhookEndpointInput) -> Result<WebhookEndpoint, String> {
+        let name = input.name.trim().to_string();
+        if name.is_empty() {
+            return Err("Webhook name cannot be empty.".to_string());
+        }
+        let url = input.url.trim().to_string();
+        if !url.starts_with("http://") && !url.starts_with("https://") {
+            return Err("Webhook URL must start with https:// or http://".to_string());
+        }
+        let provider = match input.provider.trim().to_lowercase().as_str() {
+            "slack" | "discord" | "teams" | "ntfy" | "generic" => {
+                input.provider.trim().to_lowercase()
+            }
+            other => {
+                return Err(format!("Unsupported webhook provider '{other}'"));
+            }
+        };
+        let events_json = serde_json::to_string(&input.events)
+            .map_err(|e| format!("Failed serializing webhook events: {e}"))?;
+        let now = Utc::now().to_rfc3339();
+
+        let saved_id = {
+            let conn = self.lock_conn()?;
+            if let Some(id) = input.id {
+                let updated = conn
+                    .execute(
+                        r#"
+                        UPDATE webhook_endpoints
+                        SET name = ?2, provider = ?3, url = ?4, enabled = ?5, events_json = ?6
+                        WHERE id = ?1
+                        "#,
+                        params![
+                            id,
+                            name,
+                            provider,
+                            url,
+                            if input.enabled { 1 } else { 0 },
+                            events_json
+                        ],
+                    )
+                    .map_err(|e| format!("Failed updating webhook endpoint: {e}"))?;
+                if updated == 0 {
+                    return Err(format!("Webhook #{id} not found"));
+                }
+                id
+            } else {
+                conn.execute(
+                    r#"
+                    INSERT INTO webhook_endpoints (name, provider, url, enabled, events_json, created_at)
+                    VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+                    "#,
+                    params![
+                        name,
+                        provider,
+                        url,
+                        if input.enabled { 1 } else { 0 },
+                        events_json,
+                        now
+                    ],
+                )
+                .map_err(|e| format!("Failed inserting webhook endpoint: {e}"))?;
+                conn.last_insert_rowid()
+            }
+        };
+
+        self.get_webhook(saved_id)
+    }
+
+    pub fn delete_webhook(&self, id: i64) -> Result<(), String> {
+        let conn = self.lock_conn()?;
+        conn.execute("DELETE FROM webhook_endpoints WHERE id = ?1", params![id])
+            .map_err(|e| format!("Failed deleting webhook: {e}"))?;
+        Ok(())
+    }
+
+    pub fn update_webhook_delivery_status(&self, id: i64, status_msg: &str) -> Result<(), String> {
+        let now = Utc::now().to_rfc3339();
+        let conn = self.lock_conn()?;
+        conn.execute(
+            "UPDATE webhook_endpoints SET last_sent_at = ?2, last_status = ?3 WHERE id = ?1",
+            params![id, now, status_msg],
+        )
+        .map_err(|e| format!("Failed updating webhook status: {e}"))?;
         Ok(())
     }
 }

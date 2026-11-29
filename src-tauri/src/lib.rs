@@ -2,6 +2,7 @@ pub mod analytics;
 mod commands;
 pub mod dns;
 pub mod models;
+pub mod webhooks;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
@@ -127,7 +128,12 @@ pub fn run() {
             commands::analytics_clear_alerts,
             commands::analytics_get_cached_snapshot,
             commands::analytics_fetch_gsc_report,
-            commands::analytics_save_gsc_site_url
+            commands::analytics_save_gsc_site_url,
+            commands::webhooks_list,
+            commands::webhooks_save,
+            commands::webhooks_delete,
+            commands::webhooks_test,
+            commands::webhooks_dispatch
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

@@ -828,6 +828,40 @@ pub struct UptimeHistoryReport {
     pub incidents: Vec<UptimeIncident>,
 }
 
+#[derive(Debug, Clone, Deserialize)]
+pub struct WebhookEndpointInput {
+    pub id: Option<i64>,
+    pub name: String,
+    /// "slack" | "discord" | "teams" | "ntfy" | "generic"
+    pub provider: String,
+    pub url: String,
+    pub enabled: bool,
+    pub events: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WebhookEndpoint {
+    pub id: i64,
+    pub name: String,
+    pub provider: String,
+    pub url: String,
+    pub enabled: bool,
+    pub events: Vec<String>,
+    pub last_sent_at: Option<String>,
+    pub last_status: Option<String>,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct WebhookDispatchResult {
+    pub id: i64,
+    pub name: String,
+    pub provider: String,
+    pub ok: bool,
+    pub status_code: Option<u16>,
+    pub message: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct QueryProgressEvent {
     pub stage: String,
