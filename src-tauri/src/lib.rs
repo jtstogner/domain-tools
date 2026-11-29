@@ -3,7 +3,14 @@ mod commands;
 pub mod dns;
 pub mod models;
 
-use tauri::Manager;
+use std::sync::atomic::{AtomicBool, Ordering};
+use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri::{Manager, WindowEvent};
+
+pub struct TraySettingsState {
+    pub minimize_to_tray: AtomicBool,
+}
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -17,7 +24,69 @@ pub fn run() {
             let state = analytics::AnalyticsState::new(data_dir.join("analytics.db"))
                 .map_err(std::io::Error::other)?;
             app.manage(state);
+            app.manage(TraySettingsState {
+                minimize_to_tray: AtomicBool::new(false),
+            });
+
+            let show_item =
+                MenuItem::with_id(app, "show", "Show Domain Tools", true, None::<&str>)?;
+            let hide_item = MenuItem::with_id(app, "hide", "Hide to Tray", true, None::<&str>)?;
+            let sep = PredefinedMenuItem::separator(app)?;
+            let quit_item = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
+            let menu = Menu::with_items(app, &[&show_item, &hide_item, &sep, &quit_item])?;
+
+            let mut builder = TrayIconBuilder::with_id("main-tray")
+                .menu(&menu)
+                .tooltip("Domain Tools")
+                .show_menu_on_left_click(false)
+                .on_menu_event(|app, event| match event.id.as_ref() {
+                    "show" => {
+                        if let Some(w) = app.get_webview_window("main") {
+                            let _ = w.show();
+                            let _ = w.unminimize();
+                            let _ = w.set_focus();
+                        }
+                    }
+                    "hide" => {
+                        if let Some(w) = app.get_webview_window("main") {
+                            let _ = w.hide();
+                        }
+                    }
+                    "quit" => {
+                        app.exit(0);
+                    }
+                    _ => {}
+                })
+                .on_tray_icon_event(|tray, event| {
+                    if let TrayIconEvent::Click {
+                        button: MouseButton::Left,
+                        button_state: MouseButtonState::Up,
+                        ..
+                    } = event
+                    {
+                        if let Some(w) = tray.app_handle().get_webview_window("main") {
+                            let _ = w.show();
+                            let _ = w.unminimize();
+                            let _ = w.set_focus();
+                        }
+                    }
+                });
+
+            if let Some(icon) = app.default_window_icon().cloned() {
+                builder = builder.icon(icon);
+            }
+            let _ = builder.build(app);
+
             Ok(())
+        })
+        .on_window_event(|window, event| {
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                let state = window.state::<TraySettingsState>();
+                if state.minimize_to_tray.load(Ordering::Relaxed) {
+                    api.prevent_close();
+                    let _ = window.hide();
+                }
+            }
         })
         .invoke_handler(tauri::generate_handler![
             commands::query_domain,
@@ -40,6 +109,9 @@ pub fn run() {
             commands::decode_pem,
             commands::deep_scan_ip,
             commands::inspect_seo,
+            commands::set_minimize_to_tray,
+            commands::get_minimize_to_tray,
+            commands::update_tray_tooltip,
             commands::analytics_list_domains,
             commands::analytics_save_domain,
             commands::analytics_delete_domain,

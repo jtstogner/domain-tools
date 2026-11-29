@@ -1,3 +1,5 @@
+use std::sync::atomic::Ordering;
+
 use tauri::{Emitter, State};
 
 use crate::analytics::models::{
@@ -158,6 +160,33 @@ pub async fn deep_scan_ip(
 #[tauri::command]
 pub async fn inspect_seo(target: String) -> Result<SeoAuditReport, String> {
     dns::seo::inspect_seo(&target).await
+}
+
+#[tauri::command]
+pub async fn set_minimize_to_tray(
+    state: State<'_, crate::TraySettingsState>,
+    enabled: bool,
+) -> Result<(), String> {
+    state.minimize_to_tray.store(enabled, Ordering::Relaxed);
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn get_minimize_to_tray(
+    state: State<'_, crate::TraySettingsState>,
+) -> Result<bool, String> {
+    Ok(state.minimize_to_tray.load(Ordering::Relaxed))
+}
+
+#[tauri::command]
+pub async fn update_tray_tooltip(
+    app: tauri::AppHandle,
+    tooltip: String,
+) -> Result<(), String> {
+    if let Some(tray) = app.tray_by_id("main-tray") {
+        let _ = tray.set_tooltip(Some(tooltip));
+    }
+    Ok(())
 }
 
 #[tauri::command]

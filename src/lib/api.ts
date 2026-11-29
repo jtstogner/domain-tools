@@ -156,6 +156,21 @@ export async function inspectSeo(target: string): Promise<SeoAuditReport> {
   return invoke<SeoAuditReport>("inspect_seo", { target });
 }
 
+export async function setMinimizeToTray(enabled: boolean): Promise<void> {
+  if (!isTauriRuntime()) return;
+  return invoke<void>("set_minimize_to_tray", { enabled });
+}
+
+export async function getMinimizeToTray(): Promise<boolean> {
+  if (!isTauriRuntime()) return false;
+  return invoke<boolean>("get_minimize_to_tray");
+}
+
+export async function updateTrayTooltip(tooltip: string): Promise<void> {
+  if (!isTauriRuntime()) return;
+  return invoke<void>("update_tray_tooltip", { tooltip });
+}
+
 export async function saveExport(
   defaultFilename: string,
   extension: string,

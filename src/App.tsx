@@ -18,6 +18,7 @@ import {
   Layers,
   ListChecks,
   Lock,
+  Minimize2,
   Monitor,
   Moon,
   Network,
@@ -73,6 +74,8 @@ import {
   queryDomain,
   recheckSecurity,
   runBulkCheck,
+  setMinimizeToTray,
+  updateTrayTooltip,
 } from "./lib/api";
 import {
   buildOptionsKey,
@@ -293,6 +296,13 @@ export function App() {
   const [ipScanTarget, setIpScanTarget] = useState<string>("");
   const [ipScanNonce, setIpScanNonce] = useState(0);
   const [clientReportOpen, setClientReportOpen] = useState(false);
+  const [minimizeToTray, setMinimizeToTrayState] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem("domain_tools_minimize_to_tray_v1") === "1";
+    } catch {
+      return false;
+    }
+  });
 
   // Watchlist periodic monitoring & alerts
   const [watchlistSettings, setWatchlistSettings] = useState<WatchlistSettings>(
@@ -734,6 +744,24 @@ export function App() {
     void refreshAnalyticsDomains();
     void refreshAnalyticsAlerts();
   }, [refreshAnalyticsDomains, refreshAnalyticsAlerts]);
+
+  useEffect(() => {
+    void setMinimizeToTray(minimizeToTray).catch(() => {});
+  }, [minimizeToTray]);
+
+  useEffect(() => {
+    const activeSnap = selectedAnalyticsDomain
+      ? analyticsSnapshots[selectedAnalyticsDomain]
+      : undefined;
+    const parts = ["Domain Tools"];
+    if (activeSnap) {
+      parts.push(`${activeSnap.domain}: ${activeSnap.active_users} live`);
+    }
+    if (unreadAlertsCount > 0) {
+      parts.push(`${unreadAlertsCount} watchlist alert(s)`);
+    }
+    void updateTrayTooltip(parts.join(" · ")).catch(() => {});
+  }, [selectedAnalyticsDomain, analyticsSnapshots, unreadAlertsCount]);
 
   // Live poll scheduler (checks every 1s against active domain poll_interval_seconds)
   useEffect(() => {
@@ -1556,6 +1584,40 @@ export function App() {
                 </div>
               )}
             </div>
+
+            <button
+              type="button"
+              onClick={() => {
+                const next = !minimizeToTray;
+                setMinimizeToTrayState(next);
+                try {
+                  localStorage.setItem(
+                    "domain_tools_minimize_to_tray_v1",
+                    next ? "1" : "0",
+                  );
+                } catch {
+                  // ignore
+                }
+                notify(
+                  next
+                    ? "Close button will minimize to system tray"
+                    : "Close button will quit app",
+                );
+              }}
+              title={
+                minimizeToTray
+                  ? "Minimize to tray on close (enabled)"
+                  : "Enable minimize to tray on close"
+              }
+              className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1.5 text-[11px] font-medium transition ${
+                minimizeToTray
+                  ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+                  : "border-line-strong bg-surface-alt text-ink-muted hover:text-ink"
+              }`}
+            >
+              <Minimize2 className="h-3.5 w-3.5" />
+              <span className="hidden xl:inline">Tray</span>
+            </button>
 
             <div
               className="inline-flex items-center rounded-lg border border-line bg-surface-alt p-0.5"
