@@ -1767,6 +1767,8 @@ export function App() {
               <ExportMenu
                 report={report}
                 selectedResolverId={selectedResolverId}
+                seoReport={activeSubResults.seo}
+                perfReport={activeSubResults.perf}
                 onOpenClientReport={() => setClientReportOpen(true)}
                 onNotify={notify}
               />
@@ -2587,6 +2589,8 @@ export function App() {
                         <DomainHealthPanel
                           health={report.health}
                           report={report}
+                          seoReport={activeSubResults.seo}
+                          perfReport={activeSubResults.perf}
                           onNotify={notify}
                         />
                       ) : (
@@ -2793,6 +2797,14 @@ export function App() {
         <ClientReportModal
           report={report}
           seoReport={activeSubResults.seo}
+          perfReport={activeSubResults.perf}
+          onSeoLoaded={(seoRes) => {
+            setActiveSubResults((prev) => ({
+              ...prev,
+              seo: seoRes,
+            }));
+            void saveCachedSubResult(report.domain, "seo", seoRes);
+          }}
           onClose={() => setClientReportOpen(false)}
           onNotify={notify}
         />

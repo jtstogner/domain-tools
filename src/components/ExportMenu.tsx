@@ -10,7 +10,11 @@ import {
   Globe,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import type { DnsQueryReport } from "../types/dns";
+import type {
+  DnsQueryReport,
+  PerformanceAuditReport,
+  SeoAuditReport,
+} from "../types/dns";
 import { copyToClipboard, saveExport } from "../lib/api";
 import {
   formatAsAuditHtml,
@@ -23,6 +27,8 @@ import {
 interface ExportMenuProps {
   report: DnsQueryReport;
   selectedResolverId: string;
+  seoReport?: SeoAuditReport | null;
+  perfReport?: PerformanceAuditReport | null;
   onOpenClientReport?: () => void;
   onNotify: (msg: string) => void;
 }
@@ -30,6 +36,8 @@ interface ExportMenuProps {
 export function ExportMenu({
   report,
   selectedResolverId,
+  seoReport,
+  perfReport,
   onOpenClientReport,
   onNotify,
 }: ExportMenuProps) {
@@ -56,8 +64,8 @@ export function ExportMenu({
           : ext === "zone"
             ? formatAsZoneFile(report, selectedResolverId)
             : ext === "md"
-              ? formatAsAuditMarkdown(report)
-              : formatAsAuditHtml(report);
+              ? formatAsAuditMarkdown(report, seoReport, perfReport)
+              : formatAsAuditHtml(report, seoReport, perfReport);
 
     const filename =
       ext === "md"
@@ -82,7 +90,7 @@ export function ExportMenu({
       kind === "zone"
         ? formatAsZoneFile(report, selectedResolverId)
         : kind === "md"
-          ? formatAsAuditMarkdown(report)
+          ? formatAsAuditMarkdown(report, seoReport, perfReport)
           : formatAsJson(report);
     await copyToClipboard(content);
     onNotify(

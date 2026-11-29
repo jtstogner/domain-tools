@@ -1,17 +1,32 @@
-import { Download, FileBadge, Printer, Upload, X } from "lucide-react";
-import { type ChangeEvent, useMemo, useRef, useState } from "react";
-import { saveExport } from "../lib/api";
+import {
+  Download,
+  FileBadge,
+  Loader2,
+  Printer,
+  RefreshCw,
+  Upload,
+  X,
+} from "lucide-react";
+import { type ChangeEvent, useEffect, useMemo, useRef, useState } from "react";
+import { inspectSeo, saveExport } from "../lib/api";
 import {
   type ClientReportBranding,
+  computeSocialMediaScore,
   formatExecutiveClientHtml,
   loadClientBranding,
   saveClientBranding,
 } from "../lib/export";
-import type { DnsQueryReport, SeoAuditReport } from "../types/dns";
+import type {
+  DnsQueryReport,
+  PerformanceAuditReport,
+  SeoAuditReport,
+} from "../types/dns";
 
 interface ClientReportModalProps {
   report: DnsQueryReport;
   seoReport?: SeoAuditReport | null;
+  perfReport?: PerformanceAuditReport | null;
+  onSeoLoaded?: (seo: SeoAuditReport) => void;
   onClose: () => void;
   onNotify: (msg: string) => void;
 }
@@ -19,13 +34,54 @@ interface ClientReportModalProps {
 export function ClientReportModal({
   report,
   seoReport,
+  perfReport,
+  onSeoLoaded,
   onClose,
   onNotify,
 }: ClientReportModalProps) {
   const [branding, setBranding] =
     useState<ClientReportBranding>(loadClientBranding);
+  const [liveSeo, setLiveSeo] = useState<SeoAuditReport | null>(
+    seoReport ?? null,
+  );
+  const [loadingSeo, setLoadingSeo] = useState(false);
+  const fetchedDomainRef = useRef<string | null>(seoReport ? report.domain : null);
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const logoInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (seoReport) {
+      setLiveSeo(seoReport);
+      fetchedDomainRef.current = report.domain;
+    }
+  }, [seoReport, report.domain]);
+
+  const fetchSeoNow = async () => {
+    if (!report.domain || loadingSeo) return;
+    setLoadingSeo(true);
+    try {
+      const res = await inspectSeo(report.domain);
+      setLiveSeo(res);
+      fetchedDomainRef.current = report.domain;
+      onSeoLoaded?.(res);
+    } catch {
+      // Keep non-fatal if SEO scan is unreachable
+    } finally {
+      setLoadingSeo(false);
+    }
+  };
+
+  useEffect(() => {
+    if (
+      !seoReport &&
+      report.domain &&
+      fetchedDomainRef.current !== report.domain
+    ) {
+      fetchedDomainRef.current = report.domain;
+      void fetchSeoNow();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [report.domain, seoReport]);
 
   const updateBranding = (patch: Partial<ClientReportBranding>) => {
     setBranding((prev) => {
@@ -35,9 +91,14 @@ export function ClientReportModal({
     });
   };
 
+  const socialSummary = useMemo(
+    () => (liveSeo && !liveSeo.error ? computeSocialMediaScore(liveSeo) : null),
+    [liveSeo],
+  );
+
   const html = useMemo(
-    () => formatExecutiveClientHtml(report, branding, seoReport),
-    [report, branding, seoReport],
+    () => formatExecutiveClientHtml(report, branding, liveSeo, perfReport),
+    [report, branding, liveSeo, perfReport],
   );
 
   const handleLogoUpload = (e: ChangeEvent<HTMLInputElement>) => {
@@ -246,17 +307,48 @@ export function ClientReportModal({
               />
             </div>
 
+            <div className="rounded-lg border border-line bg-surface-alt/60 p-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <div className="font-medium text-ink">Social &amp; SEO Metrics</div>
+                  <div className="text-[11px] text-ink-muted">
+                    {loadingSeo
+                      ? "Scanning SEO & social tags..."
+                      : socialSummary
+                        ? `Social ${socialSummary.grade} (${socialSummary.score}/100) · SEO ${liveSeo?.grade} (${liveSeo?.score}/100)`
+                        : "Not scanned yet"}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  disabled={loadingSeo}
+                  onClick={() => void fetchSeoNow()}
+                  className="inline-flex items-center gap-1 rounded-md border border-line-strong bg-surface px-2 py-1 text-[11px] font-medium text-ink-secondary hover:text-ink disabled:opacity-60"
+                >
+                  {loadingSeo ? (
+                    <Loader2 className="h-3 w-3 animate-spin" />
+                  ) : (
+                    <RefreshCw className="h-3 w-3" />
+                  )}
+                  {liveSeo ? "Refresh" : "Scan"}
+                </button>
+              </div>
+            </div>
+
             <div className="space-y-1.5 border-t border-line pt-3">
               <div className="font-medium text-ink-secondary">
                 Included Sections
               </div>
               {(
                 [
+                  ["includeHealthBreakdown", "All Health Metrics & Checks"],
+                  ["includePorts", "Open Ports & Attack Surface"],
                   ["includeSecurity", "Email Auth & Security"],
                   ["includeTls", "SSL/TLS & Network"],
-                  ["includeSeo", "SEO & Social (if inspected)"],
+                  ["includeSeo", "Social Media & SEO Scoring"],
+                  ["includePerformance", "Performance (if audited)"],
                   ["includeDnsSummary", "DNS Records Snapshot"],
-                  ["includeRemediation", "Priority Recommendations"],
+                  ["includeRemediation", "How to Improve Suggestions"],
                 ] as const
               ).map(([field, label]) => (
                 <label

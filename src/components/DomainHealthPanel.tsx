@@ -25,6 +25,8 @@ import type {
   DnsQueryReport,
   DomainHealthReport,
   HealthCheckItem,
+  PerformanceAuditReport,
+  SeoAuditReport,
 } from "../types/dns";
 
 const SEVERITY_ORDER: Record<string, number> = {
@@ -195,12 +197,16 @@ function BlacklistTable({
 interface DomainHealthPanelProps {
   health: DomainHealthReport;
   report: DnsQueryReport;
+  seoReport?: SeoAuditReport | null;
+  perfReport?: PerformanceAuditReport | null;
   onNotify: (msg: string) => void;
 }
 
 export function DomainHealthPanel({
   health,
   report,
+  seoReport,
+  perfReport,
   onNotify,
 }: DomainHealthPanelProps) {
   const [checkFilter, setCheckFilter] = useState<"all" | "fix" | "pass">("all");
@@ -248,7 +254,9 @@ export function DomainHealthPanel({
 
   const handleExportAudit = async (kind: "md" | "html") => {
     const content =
-      kind === "md" ? formatAsAuditMarkdown(report) : formatAsAuditHtml(report);
+      kind === "md"
+        ? formatAsAuditMarkdown(report, seoReport, perfReport)
+        : formatAsAuditHtml(report, seoReport, perfReport);
     const filename = `${report.domain}-audit.${kind}`;
     try {
       const saved = await saveExport(filename, kind, content);
