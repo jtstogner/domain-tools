@@ -1,0 +1,1425 @@
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::path::Path;
+use std::sync::Mutex;
+
+use chrono::{Duration, Local, NaiveDateTime, Utc};
+use rusqlite::{params, Connection, OptionalExtension};
+
+use super::auth::{
+    clean_property_id, normalize_project_id, parse_service_account_json,
+};
+use super::ga4::format_ga_minute;
+use super::models::{
+    AnalyticsAlertRecord, AnalyticsDailySummaryRow, AnalyticsDomainConfigInput,
+    AnalyticsDomainConfigSummary, AnalyticsDomainRecord, AnalyticsRealtimeSnapshot,
+    AnalyticsVisitorProfile, AnalyticsVisitorStep,
+};
+
+pub struct AnalyticsDb {
+    conn: Mutex<Connection>,
+}
+
+fn date_from_raw_minute(raw_minute: &str) -> String {
+    let s = raw_minute.trim();
+    if s.len() >= 8 && s.as_bytes()[..8].iter().all(|b| b.is_ascii_digit()) {
+        return format!("{}-{}-{}", &s[..4], &s[4..6], &s[6..8]);
+    }
+    Local::now().format("%Y-%m-%d").to_string()
+}
+
+pub fn resolve_cutoff_date(start_date: &str) -> String {
+    let raw = start_date.trim();
+    let today = Local::now().date_naive();
+    if raw.is_empty() || raw == "today" {
+        return today.format("%Y-%m-%d").to_string();
+    }
+    if raw == "yesterday" {
+        return (today - Duration::days(1)).format("%Y-%m-%d").to_string();
+    }
+    if raw == "all" {
+        return "0000-00-00".to_string();
+    }
+    if let Some(prefix) = raw.strip_suffix("daysAgo") {
+        if let Ok(days) = prefix.parse::<i64>() {
+            return (today - Duration::days(days.max(0)))
+                .format("%Y-%m-%d")
+                .to_string();
+        }
+    }
+    if raw.len() == 10 && raw.as_bytes()[4] == b'-' && raw.as_bytes()[7] == b'-' {
+        return raw.to_string();
+    }
+    today.format("%Y-%m-%d").to_string()
+}
+
+pub fn ga4_api_start_date(start_date: &str) -> String {
+    let raw = start_date.trim();
+    if raw.is_empty() {
+        return "today".to_string();
+    }
+    if raw == "all" {
+        return "90daysAgo".to_string();
+    }
+    raw.to_string()
+}
+
+impl AnalyticsDb {
+    pub fn open(db_path: &Path) -> Result<Self, String> {
+        if let Some(parent) = db_path.parent() {
+            std::fs::create_dir_all(parent)
+                .map_err(|e| format!("Failed creating analytics DB directory: {e}"))?;
+        }
+        let conn = Connection::open(db_path)
+            .map_err(|e| format!("Failed opening analytics SQLite database: {e}"))?;
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(db_path, std::fs::Permissions::from_mode(0o600));
+        }
+
+        let db = Self {
+            conn: Mutex::new(conn),
+        };
+        db.init_schema()?;
+        Ok(db)
+    }
+
+    pub fn open_in_memory() -> Result<Self, String> {
+        let conn = Connection::open_in_memory()
+            .map_err(|e| format!("Failed opening in-memory SQLite database: {e}"))?;
+        let db = Self {
+            conn: Mutex::new(conn),
+        };
+        db.init_schema()?;
+        Ok(db)
+    }
+
+    fn lock_conn(&self) -> Result<std::sync::MutexGuard<'_, Connection>, String> {
+        self.conn
+            .lock()
+            .map_err(|_| "Analytics database mutex poisoned".to_string())
+    }
+
+    fn init_schema(&self) -> Result<(), String> {
+        let conn = self.lock_conn()?;
+        conn.execute_batch(
+            r#"
+            PRAGMA journal_mode = WAL;
+            PRAGMA synchronous = NORMAL;
+            PRAGMA busy_timeout = 10000;
+            PRAGMA foreign_keys = ON;
+
+            CREATE TABLE IF NOT EXISTS ga_domains (
+                domain TEXT PRIMARY KEY,
+                property_id TEXT NOT NULL,
+                display_name TEXT NOT NULL,
+                credentials_json TEXT NOT NULL,
+                client_email TEXT NOT NULL,
+                project_id TEXT NOT NULL,
+                enabled INTEGER NOT NULL DEFAULT 1,
+                poll_interval_seconds INTEGER NOT NULL DEFAULT 20,
+                daily_sync_minutes INTEGER NOT NULL DEFAULT 15,
+                sound_alerts INTEGER NOT NULL DEFAULT 1,
+                last_realtime_sync_at TEXT,
+                last_daily_sync_at TEXT,
+                last_error TEXT,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS visitor_profiles (
+                property_id TEXT NOT NULL,
+                domain TEXT NOT NULL,
+                activity_date TEXT NOT NULL,
+                visitor_id TEXT NOT NULL,
+                city TEXT NOT NULL,
+                country_id TEXT NOT NULL,
+                user_type TEXT NOT NULL,
+                device_category TEXT NOT NULL,
+                operating_system TEXT NOT NULL,
+                active_users INTEGER NOT NULL,
+                total_views INTEGER NOT NULL,
+                total_events INTEGER NOT NULL,
+                total_engagement_seconds INTEGER NOT NULL,
+                first_seen TEXT NOT NULL,
+                last_seen TEXT NOT NULL,
+                last_raw_minute TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                PRIMARY KEY (property_id, activity_date, visitor_id)
+            );
+
+            CREATE TABLE IF NOT EXISTS visitor_steps (
+                property_id TEXT NOT NULL,
+                activity_date TEXT NOT NULL,
+                visitor_id TEXT NOT NULL,
+                raw_minute TEXT NOT NULL,
+                timestamp_str TEXT NOT NULL,
+                page_title TEXT NOT NULL,
+                short_page TEXT NOT NULL,
+                page_path TEXT NOT NULL,
+                views INTEGER NOT NULL,
+                events INTEGER NOT NULL,
+                engagement_seconds INTEGER NOT NULL,
+                is_live_realtime INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY (
+                    property_id,
+                    activity_date,
+                    visitor_id,
+                    raw_minute,
+                    page_path,
+                    page_title
+                )
+            );
+
+            CREATE TABLE IF NOT EXISTS daily_snapshots (
+                domain TEXT PRIMARY KEY,
+                property_id TEXT NOT NULL,
+                snapshot_json TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS flagged_pages (
+                domain TEXT NOT NULL,
+                page_key TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                PRIMARY KEY (domain, page_key)
+            );
+
+            CREATE TABLE IF NOT EXISTS alert_events (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                domain TEXT NOT NULL,
+                property_id TEXT NOT NULL,
+                alert_type TEXT NOT NULL,
+                location_name TEXT NOT NULL,
+                page_title TEXT NOT NULL,
+                message TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS geo_cache (
+                cache_key TEXT PRIMARY KEY,
+                lat REAL NOT NULL,
+                lon REAL NOT NULL,
+                updated_at TEXT NOT NULL
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_profiles_prop_date
+                ON visitor_profiles (property_id, activity_date);
+            CREATE INDEX IF NOT EXISTS idx_profiles_domain_date
+                ON visitor_profiles (domain, activity_date);
+            CREATE INDEX IF NOT EXISTS idx_steps_prop_date_visitor
+                ON visitor_steps (property_id, activity_date, visitor_id, raw_minute);
+            CREATE INDEX IF NOT EXISTS idx_alerts_domain_created
+                ON alert_events (domain, id DESC);
+            "#,
+        )
+        .map_err(|e| format!("Failed initializing analytics database schema: {e}"))?;
+        Ok(())
+    }
+
+    fn load_flagged_pages_map(conn: &Connection) -> Result<HashMap<String, Vec<String>>, String> {
+        let mut stmt = conn
+            .prepare("SELECT domain, page_key FROM flagged_pages ORDER BY page_key ASC")
+            .map_err(|e| format!("Failed preparing flagged pages query: {e}"))?;
+        let rows = stmt
+            .query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))
+            .map_err(|e| format!("Failed querying flagged pages: {e}"))?;
+
+        let mut map: HashMap<String, Vec<String>> = HashMap::new();
+        for item in rows {
+            let (domain, page_key) =
+                item.map_err(|e| format!("Failed reading flagged page row: {e}"))?;
+            map.entry(domain).or_default().push(page_key);
+        }
+        Ok(map)
+    }
+
+    pub fn list_domains(&self) -> Result<Vec<AnalyticsDomainConfigSummary>, String> {
+        let conn = self.lock_conn()?;
+        let flagged_map = Self::load_flagged_pages_map(&conn)?;
+
+        let mut stmt = conn
+            .prepare(
+                r#"
+                SELECT domain, property_id, display_name, credentials_json, client_email, project_id,
+                       enabled, poll_interval_seconds, daily_sync_minutes, sound_alerts,
+                       last_realtime_sync_at, last_daily_sync_at, last_error, created_at, updated_at
+                FROM ga_domains
+                ORDER BY LOWER(domain) ASC
+                "#,
+            )
+            .map_err(|e| format!("Failed preparing list_domains query: {e}"))?;
+
+        let rows = stmt
+            .query_map([], |row| {
+                let domain: String = row.get(0)?;
+                let creds: String = row.get(3)?;
+                let flagged = flagged_map.get(&domain).cloned().unwrap_or_default();
+                Ok(AnalyticsDomainConfigSummary {
+                    domain,
+                    property_id: row.get(1)?,
+                    display_name: row.get(2)?,
+                    client_email: row.get(4)?,
+                    project_id: row.get(5)?,
+                    has_credentials: !creds.trim().is_empty(),
+                    enabled: row.get::<_, i64>(6)? != 0,
+                    poll_interval_seconds: row.get::<_, i64>(7)?.clamp(5, 3600) as u32,
+                    daily_sync_minutes: row.get::<_, i64>(8)?.clamp(1, 1440) as u32,
+                    sound_alerts: row.get::<_, i64>(9)? != 0,
+                    flagged_pages: flagged,
+                    last_realtime_sync_at: row.get(10)?,
+                    last_daily_sync_at: row.get(11)?,
+                    last_error: row.get(12)?,
+                    created_at: row.get(13)?,
+                    updated_at: row.get(14)?,
+                })
+            })
+            .map_err(|e| format!("Failed querying analytics domains: {e}"))?;
+
+        let mut list = Vec::new();
+        for item in rows {
+            list.push(item.map_err(|e| format!("Failed reading analytics domain row: {e}"))?);
+        }
+        Ok(list)
+    }
+
+    pub fn get_domain_record(&self, domain: &str) -> Result<AnalyticsDomainRecord, String> {
+        let normalized = crate::dns::normalize_domain(domain)?;
+        let conn = self.lock_conn()?;
+        let flagged_map = Self::load_flagged_pages_map(&conn)?;
+
+        let rec = conn
+            .query_row(
+                r#"
+                SELECT domain, property_id, display_name, credentials_json, client_email, project_id,
+                       enabled, poll_interval_seconds, daily_sync_minutes, sound_alerts,
+                       last_realtime_sync_at, last_daily_sync_at, last_error, created_at, updated_at
+                FROM ga_domains
+                WHERE domain = ?1
+                "#,
+                params![normalized],
+                |row| {
+                    let dom: String = row.get(0)?;
+                    let creds: String = row.get(3)?;
+                    let flagged = flagged_map.get(&dom).cloned().unwrap_or_default();
+                    Ok(AnalyticsDomainRecord {
+                        summary: AnalyticsDomainConfigSummary {
+                            domain: dom,
+                            property_id: row.get(1)?,
+                            display_name: row.get(2)?,
+                            client_email: row.get(4)?,
+                            project_id: row.get(5)?,
+                            has_credentials: !creds.trim().is_empty(),
+                            enabled: row.get::<_, i64>(6)? != 0,
+                            poll_interval_seconds: row.get::<_, i64>(7)?.clamp(5, 3600) as u32,
+                            daily_sync_minutes: row.get::<_, i64>(8)?.clamp(1, 1440) as u32,
+                            sound_alerts: row.get::<_, i64>(9)? != 0,
+                            flagged_pages: flagged,
+                            last_realtime_sync_at: row.get(10)?,
+                            last_daily_sync_at: row.get(11)?,
+                            last_error: row.get(12)?,
+                            created_at: row.get(13)?,
+                            updated_at: row.get(14)?,
+                        },
+                        credentials_json: creds,
+                    })
+                },
+            )
+            .optional()
+            .map_err(|e| format!("Failed fetching analytics domain record: {e}"))?;
+
+        rec.ok_or_else(|| {
+            format!("Domain '{normalized}' is not configured in Analytics Settings yet.")
+        })
+    }
+
+    pub fn upsert_domain(
+        &self,
+        input: AnalyticsDomainConfigInput,
+    ) -> Result<AnalyticsDomainConfigSummary, String> {
+        let domain = crate::dns::normalize_domain(&input.domain)?;
+        let property_id = clean_property_id(&input.property_id)?;
+        let poll_interval = input.poll_interval_seconds.clamp(5, 3600);
+        let daily_sync = input.daily_sync_minutes.clamp(1, 1440);
+        let now = Utc::now().to_rfc3339();
+
+        let existing = {
+            let conn = self.lock_conn()?;
+            conn.query_row(
+                "SELECT credentials_json, client_email, project_id, created_at FROM ga_domains WHERE domain = ?1",
+                params![domain],
+                |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, String>(2)?,
+                        row.get::<_, String>(3)?,
+                    ))
+                },
+            )
+            .optional()
+            .map_err(|e| format!("Failed checking existing analytics domain: {e}"))?
+        };
+
+        let raw_creds = input.credentials_json.trim().to_string();
+        let (final_creds, client_email, project_id, created_at) = if raw_creds.is_empty() {
+            if let Some((old_creds, old_email, old_pid, old_created)) = existing {
+                (old_creds, old_email, old_pid, old_created)
+            } else {
+                return Err(
+                    "Please paste the Google Service Account JSON file contents before saving."
+                        .to_string(),
+                );
+            }
+        } else {
+            let parsed = parse_service_account_json(&raw_creds)?;
+            let created = existing
+                .map(|(_, _, _, old_created)| old_created)
+                .unwrap_or_else(|| now.clone());
+            (
+                raw_creds,
+                parsed.client_email.trim().to_string(),
+                parsed.project_id.trim().to_string(),
+                created,
+            )
+        };
+
+        let custom_name = input
+            .display_name
+            .as_deref()
+            .map(str::trim)
+            .unwrap_or("")
+            .to_string();
+        let display_name = if !custom_name.is_empty() {
+            custom_name
+        } else {
+            let norm_pid = normalize_project_id(&project_id);
+            if !norm_pid.is_empty() {
+                norm_pid
+            } else {
+                domain.clone()
+            }
+        };
+
+        {
+            let conn = self.lock_conn()?;
+            conn.execute(
+                r#"
+                INSERT INTO ga_domains (
+                    domain, property_id, display_name, credentials_json, client_email, project_id,
+                    enabled, poll_interval_seconds, daily_sync_minutes, sound_alerts,
+                    last_realtime_sync_at, last_daily_sync_at, last_error, created_at, updated_at
+                ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, NULL, NULL, NULL, ?11, ?12)
+                ON CONFLICT(domain) DO UPDATE SET
+                    property_id = excluded.property_id,
+                    display_name = excluded.display_name,
+                    credentials_json = excluded.credentials_json,
+                    client_email = excluded.client_email,
+                    project_id = excluded.project_id,
+                    enabled = excluded.enabled,
+                    poll_interval_seconds = excluded.poll_interval_seconds,
+                    daily_sync_minutes = excluded.daily_sync_minutes,
+                    sound_alerts = excluded.sound_alerts,
+                    last_error = NULL,
+                    updated_at = excluded.updated_at
+                "#,
+                params![
+                    domain,
+                    property_id,
+                    display_name,
+                    final_creds,
+                    client_email,
+                    project_id,
+                    if input.enabled { 1 } else { 0 },
+                    poll_interval as i64,
+                    daily_sync as i64,
+                    if input.sound_alerts { 1 } else { 0 },
+                    created_at,
+                    now,
+                ],
+            )
+            .map_err(|e| format!("Failed saving analytics domain configuration: {e}"))?;
+        }
+
+        self.get_domain_record(&domain).map(|r| r.summary)
+    }
+
+    pub fn delete_domain(&self, domain: &str, delete_history: bool) -> Result<(), String> {
+        let normalized = crate::dns::normalize_domain(domain)?;
+        let mut conn = self.lock_conn()?;
+        let tx = conn
+            .transaction()
+            .map_err(|e| format!("Failed starting delete transaction: {e}"))?;
+
+        let prop_id: Option<String> = tx
+            .query_row(
+                "SELECT property_id FROM ga_domains WHERE domain = ?1",
+                params![normalized],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(|e| format!("Failed looking up domain before delete: {e}"))?;
+
+        tx.execute("DELETE FROM ga_domains WHERE domain = ?1", params![normalized])
+            .map_err(|e| format!("Failed deleting domain config: {e}"))?;
+        tx.execute(
+            "DELETE FROM daily_snapshots WHERE domain = ?1",
+            params![normalized],
+        )
+        .map_err(|e| format!("Failed deleting cached snapshot: {e}"))?;
+        tx.execute(
+            "DELETE FROM flagged_pages WHERE domain = ?1",
+            params![normalized],
+        )
+        .map_err(|e| format!("Failed deleting flagged pages: {e}"))?;
+
+        if delete_history {
+            tx.execute(
+                "DELETE FROM alert_events WHERE domain = ?1",
+                params![normalized],
+            )
+            .map_err(|e| format!("Failed deleting domain alert events: {e}"))?;
+            if let Some(pid) = prop_id {
+                let remaining_refs: i64 = tx
+                    .query_row(
+                        "SELECT COUNT(*) FROM ga_domains WHERE property_id = ?1",
+                        params![pid],
+                        |r| r.get(0),
+                    )
+                    .unwrap_or(0);
+                if remaining_refs == 0 {
+                    tx.execute(
+                        "DELETE FROM visitor_steps WHERE property_id = ?1",
+                        params![pid],
+                    )
+                    .map_err(|e| format!("Failed deleting visitor steps: {e}"))?;
+                    tx.execute(
+                        "DELETE FROM visitor_profiles WHERE property_id = ?1",
+                        params![pid],
+                    )
+                    .map_err(|e| format!("Failed deleting visitor profiles: {e}"))?;
+                }
+            } else {
+                tx.execute(
+                    "DELETE FROM visitor_profiles WHERE domain = ?1",
+                    params![normalized],
+                )
+                .map_err(|e| format!("Failed deleting visitor profiles by domain: {e}"))?;
+            }
+        }
+
+        tx.commit()
+            .map_err(|e| format!("Failed committing domain delete transaction: {e}"))?;
+        Ok(())
+    }
+
+    pub fn update_domain_sync_status(
+        &self,
+        domain: &str,
+        realtime_ts: Option<&str>,
+        daily_ts: Option<&str>,
+        error: Option<&str>,
+    ) -> Result<(), String> {
+        let conn = self.lock_conn()?;
+        conn.execute(
+            r#"
+            UPDATE ga_domains
+            SET
+                last_realtime_sync_at = COALESCE(?2, last_realtime_sync_at),
+                last_daily_sync_at = COALESCE(?3, last_daily_sync_at),
+                last_error = ?4
+            WHERE domain = ?1
+            "#,
+            params![domain, realtime_ts, daily_ts, error],
+        )
+        .map_err(|e| format!("Failed updating domain sync status: {e}"))?;
+        Ok(())
+    }
+
+    pub fn get_flagged_pages(&self, domain: &str) -> Result<Vec<String>, String> {
+        let normalized = crate::dns::normalize_domain(domain)?;
+        let conn = self.lock_conn()?;
+        let mut stmt = conn
+            .prepare("SELECT page_key FROM flagged_pages WHERE domain = ?1 ORDER BY page_key ASC")
+            .map_err(|e| format!("Failed preparing flagged pages select: {e}"))?;
+        let rows = stmt
+            .query_map(params![normalized], |row| row.get::<_, String>(0))
+            .map_err(|e| format!("Failed querying flagged pages: {e}"))?;
+        let mut out = Vec::new();
+        for item in rows {
+            out.push(item.map_err(|e| format!("Failed reading flagged page: {e}"))?);
+        }
+        Ok(out)
+    }
+
+    pub fn set_flagged_pages(&self, domain: &str, pages: &[String]) -> Result<Vec<String>, String> {
+        let normalized = crate::dns::normalize_domain(domain)?;
+        let mut unique: Vec<String> = Vec::new();
+        let mut seen_lower: HashSet<String> = HashSet::new();
+        for p in pages {
+            let clean = p.trim();
+            if clean.is_empty() {
+                continue;
+            }
+            let lower = clean.to_lowercase();
+            if seen_lower.insert(lower) {
+                unique.push(clean.to_string());
+            }
+        }
+        unique.sort();
+
+        let now = Utc::now().to_rfc3339();
+        let mut conn = self.lock_conn()?;
+        let tx = conn
+            .transaction()
+            .map_err(|e| format!("Failed starting flagged pages tx: {e}"))?;
+        tx.execute(
+            "DELETE FROM flagged_pages WHERE domain = ?1",
+            params![normalized],
+        )
+        .map_err(|e| format!("Failed clearing flagged pages: {e}"))?;
+        for page_key in &unique {
+            tx.execute(
+                "INSERT INTO flagged_pages (domain, page_key, created_at) VALUES (?1, ?2, ?3)",
+                params![normalized, page_key, now],
+            )
+            .map_err(|e| format!("Failed inserting flagged page: {e}"))?;
+        }
+        tx.commit()
+            .map_err(|e| format!("Failed committing flagged pages tx: {e}"))?;
+
+        Ok(unique)
+    }
+
+    pub fn save_snapshot_cache(
+        &self,
+        domain: &str,
+        property_id: &str,
+        snapshot: &AnalyticsRealtimeSnapshot,
+    ) -> Result<(), String> {
+        let json = serde_json::to_string(snapshot)
+            .map_err(|e| format!("Failed serializing cached snapshot: {e}"))?;
+        let now = Utc::now().to_rfc3339();
+        let conn = self.lock_conn()?;
+        conn.execute(
+            r#"
+            INSERT INTO daily_snapshots (domain, property_id, snapshot_json, updated_at)
+            VALUES (?1, ?2, ?3, ?4)
+            ON CONFLICT(domain) DO UPDATE SET
+                property_id = excluded.property_id,
+                snapshot_json = excluded.snapshot_json,
+                updated_at = excluded.updated_at
+            "#,
+            params![domain, property_id, json, now],
+        )
+        .map_err(|e| format!("Failed saving cached snapshot: {e}"))?;
+        Ok(())
+    }
+
+    pub fn load_snapshot_cache(
+        &self,
+        domain: &str,
+    ) -> Result<Option<AnalyticsRealtimeSnapshot>, String> {
+        let normalized = crate::dns::normalize_domain(domain)?;
+        let conn = self.lock_conn()?;
+        let raw: Option<String> = conn
+            .query_row(
+                "SELECT snapshot_json FROM daily_snapshots WHERE domain = ?1",
+                params![normalized],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(|e| format!("Failed reading cached snapshot: {e}"))?;
+        match raw {
+            Some(json) => {
+                let mut snap: AnalyticsRealtimeSnapshot = serde_json::from_str(&json)
+                    .map_err(|e| format!("Failed deserializing cached snapshot: {e}"))?;
+                snap.from_cache = true;
+                Ok(Some(snap))
+            }
+            None => Ok(None),
+        }
+    }
+
+    pub fn insert_alert(
+        &self,
+        domain: &str,
+        property_id: &str,
+        alert_type: &str,
+        location_name: &str,
+        page_title: &str,
+        message: &str,
+    ) -> Result<AnalyticsAlertRecord, String> {
+        let now = Utc::now().to_rfc3339();
+        let conn = self.lock_conn()?;
+        conn.execute(
+            r#"
+            INSERT INTO alert_events (domain, property_id, alert_type, location_name, page_title, message, created_at)
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+            "#,
+            params![domain, property_id, alert_type, location_name, page_title, message, now],
+        )
+        .map_err(|e| format!("Failed inserting alert event: {e}"))?;
+        let id = conn.last_insert_rowid();
+
+        // Keep DB bounded to the newest 500 alerts per domain
+        let _ = conn.execute(
+            r#"
+            DELETE FROM alert_events
+            WHERE domain = ?1
+              AND id NOT IN (
+                SELECT id FROM alert_events WHERE domain = ?1 ORDER BY id DESC LIMIT 500
+              )
+            "#,
+            params![domain],
+        );
+
+        Ok(AnalyticsAlertRecord {
+            id,
+            domain: domain.to_string(),
+            property_id: property_id.to_string(),
+            alert_type: alert_type.to_string(),
+            location_name: location_name.to_string(),
+            page_title: page_title.to_string(),
+            message: message.to_string(),
+            created_at: now,
+        })
+    }
+
+    pub fn list_alerts(
+        &self,
+        domain: Option<&str>,
+        limit: u32,
+    ) -> Result<Vec<AnalyticsAlertRecord>, String> {
+        let capped = limit.clamp(1, 500) as i64;
+        let conn = self.lock_conn()?;
+        let mut out = Vec::new();
+        if let Some(d) = domain.map(str::trim).filter(|s| !s.is_empty()) {
+            let norm = crate::dns::normalize_domain(d)?;
+            let mut stmt = conn
+                .prepare(
+                    r#"
+                    SELECT id, domain, property_id, alert_type, location_name, page_title, message, created_at
+                    FROM alert_events
+                    WHERE domain = ?1
+                    ORDER BY id DESC
+                    LIMIT ?2
+                    "#,
+                )
+                .map_err(|e| format!("Failed preparing alert query: {e}"))?;
+            let rows = stmt
+                .query_map(params![norm, capped], |row| {
+                    Ok(AnalyticsAlertRecord {
+                        id: row.get(0)?,
+                        domain: row.get(1)?,
+                        property_id: row.get(2)?,
+                        alert_type: row.get(3)?,
+                        location_name: row.get(4)?,
+                        page_title: row.get(5)?,
+                        message: row.get(6)?,
+                        created_at: row.get(7)?,
+                    })
+                })
+                .map_err(|e| format!("Failed querying alert events: {e}"))?;
+            for r in rows {
+                out.push(r.map_err(|e| format!("Failed reading alert row: {e}"))?);
+            }
+        } else {
+            let mut stmt = conn
+                .prepare(
+                    r#"
+                    SELECT id, domain, property_id, alert_type, location_name, page_title, message, created_at
+                    FROM alert_events
+                    ORDER BY id DESC
+                    LIMIT ?1
+                    "#,
+                )
+                .map_err(|e| format!("Failed preparing alert query: {e}"))?;
+            let rows = stmt
+                .query_map(params![capped], |row| {
+                    Ok(AnalyticsAlertRecord {
+                        id: row.get(0)?,
+                        domain: row.get(1)?,
+                        property_id: row.get(2)?,
+                        alert_type: row.get(3)?,
+                        location_name: row.get(4)?,
+                        page_title: row.get(5)?,
+                        message: row.get(6)?,
+                        created_at: row.get(7)?,
+                    })
+                })
+                .map_err(|e| format!("Failed querying alert events: {e}"))?;
+            for r in rows {
+                out.push(r.map_err(|e| format!("Failed reading alert row: {e}"))?);
+            }
+        }
+        Ok(out)
+    }
+
+    pub fn clear_alerts(&self, domain: Option<&str>) -> Result<(), String> {
+        let conn = self.lock_conn()?;
+        if let Some(d) = domain.map(str::trim).filter(|s| !s.is_empty()) {
+            let norm = crate::dns::normalize_domain(d)?;
+            conn.execute("DELETE FROM alert_events WHERE domain = ?1", params![norm])
+                .map_err(|e| format!("Failed clearing alerts for domain: {e}"))?;
+        } else {
+            conn.execute("DELETE FROM alert_events", [])
+                .map_err(|e| format!("Failed clearing all alerts: {e}"))?;
+        }
+        Ok(())
+    }
+
+    pub fn get_geo_cache(&self, key: &str) -> Result<Option<(f64, f64)>, String> {
+        let conn = self.lock_conn()?;
+        conn.query_row(
+            "SELECT lat, lon FROM geo_cache WHERE cache_key = ?1",
+            params![key],
+            |row| Ok((row.get::<_, f64>(0)?, row.get::<_, f64>(1)?)),
+        )
+        .optional()
+        .map_err(|e| format!("Failed reading geo_cache: {e}"))
+    }
+
+    pub fn set_geo_cache(&self, key: &str, lat: f64, lon: f64) -> Result<(), String> {
+        let now = Utc::now().to_rfc3339();
+        let conn = self.lock_conn()?;
+        conn.execute(
+            r#"
+            INSERT INTO geo_cache (cache_key, lat, lon, updated_at)
+            VALUES (?1, ?2, ?3, ?4)
+            ON CONFLICT(cache_key) DO UPDATE SET
+                lat = excluded.lat,
+                lon = excluded.lon,
+                updated_at = excluded.updated_at
+            "#,
+            params![key, lat, lon, now],
+        )
+        .map_err(|e| format!("Failed updating geo_cache: {e}"))?;
+        Ok(())
+    }
+
+    pub fn save_profiles(
+        &self,
+        domain: &str,
+        property_id: &str,
+        profiles: &[AnalyticsVisitorProfile],
+    ) -> Result<(), String> {
+        let prop = property_id.trim();
+        if prop.is_empty() || profiles.is_empty() {
+            return Ok(());
+        }
+        let now_iso = Local::now().format("%Y-%m-%dT%H:%M:%S").to_string();
+        let mut conn = self.lock_conn()?;
+        let tx = conn
+            .transaction()
+            .map_err(|e| format!("Failed starting save_profiles tx: {e}"))?;
+
+        for prof in profiles {
+            let mut steps_by_date: BTreeMap<String, Vec<&AnalyticsVisitorStep>> = BTreeMap::new();
+            for step in &prof.steps {
+                let d_str = date_from_raw_minute(&step.raw_minute);
+                steps_by_date.entry(d_str).or_default().push(step);
+            }
+            if steps_by_date.is_empty() {
+                let fallback_date = date_from_raw_minute(&prof.last_raw_minute);
+                steps_by_date.insert(fallback_date, Vec::new());
+            }
+
+            let multi_day = steps_by_date.len() > 1;
+            for (activity_date, mut day_steps) in steps_by_date {
+                let (d_views, d_events, d_eng, d_first, d_last, d_last_raw) =
+                    if multi_day && !day_steps.is_empty() {
+                        day_steps.sort_by(|a, b| a.raw_minute.cmp(&b.raw_minute));
+                        let views = day_steps.iter().map(|s| s.views).sum();
+                        let events = day_steps.iter().map(|s| s.events).sum();
+                        let eng = day_steps.iter().map(|s| s.engagement_seconds).sum();
+                        let first = day_steps[0].timestamp_str.clone();
+                        let last = day_steps[day_steps.len() - 1].timestamp_str.clone();
+                        let last_raw = day_steps[day_steps.len() - 1].raw_minute.clone();
+                        (views, events, eng, first, last, last_raw)
+                    } else {
+                        (
+                            prof.total_views,
+                            prof.total_events,
+                            prof.total_engagement_seconds,
+                            prof.first_seen.clone(),
+                            prof.last_seen.clone(),
+                            prof.last_raw_minute.clone(),
+                        )
+                    };
+
+                tx.execute(
+                    r#"
+                    INSERT INTO visitor_profiles (
+                        property_id, domain, activity_date, visitor_id,
+                        city, country_id, user_type, device_category, operating_system,
+                        active_users, total_views, total_events, total_engagement_seconds,
+                        first_seen, last_seen, last_raw_minute, updated_at
+                    ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)
+                    ON CONFLICT(property_id, activity_date, visitor_id) DO UPDATE SET
+                        domain = excluded.domain,
+                        active_users = MAX(visitor_profiles.active_users, excluded.active_users),
+                        total_views = MAX(visitor_profiles.total_views, excluded.total_views),
+                        total_events = MAX(visitor_profiles.total_events, excluded.total_events),
+                        total_engagement_seconds = MAX(
+                            visitor_profiles.total_engagement_seconds,
+                            excluded.total_engagement_seconds
+                        ),
+                        first_seen = CASE
+                            WHEN visitor_profiles.first_seen = '' THEN excluded.first_seen
+                            ELSE visitor_profiles.first_seen
+                        END,
+                        last_seen = CASE
+                            WHEN excluded.last_raw_minute >= visitor_profiles.last_raw_minute
+                                AND excluded.last_seen != ''
+                            THEN excluded.last_seen
+                            ELSE visitor_profiles.last_seen
+                        END,
+                        last_raw_minute = MAX(
+                            visitor_profiles.last_raw_minute,
+                            excluded.last_raw_minute
+                        ),
+                        updated_at = excluded.updated_at
+                    "#,
+                    params![
+                        prop,
+                        domain,
+                        activity_date,
+                        prof.visitor_id,
+                        prof.city,
+                        prof.country_id,
+                        prof.user_type,
+                        prof.device_category,
+                        prof.operating_system,
+                        prof.active_users,
+                        d_views,
+                        d_events,
+                        d_eng,
+                        d_first,
+                        d_last,
+                        d_last_raw,
+                        now_iso,
+                    ],
+                )
+                .map_err(|e| format!("Failed upserting visitor profile: {e}"))?;
+
+                for step in day_steps {
+                    let page_path = if step.page_path.trim().is_empty() {
+                        "/"
+                    } else {
+                        step.page_path.as_str()
+                    };
+                    if step.is_live_realtime {
+                        tx.execute(
+                            r#"
+                            INSERT OR IGNORE INTO visitor_steps (
+                                property_id, activity_date, visitor_id,
+                                raw_minute, timestamp_str, page_title, short_page,
+                                page_path, views, events, engagement_seconds, is_live_realtime
+                            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, 1)
+                            "#,
+                            params![
+                                prop,
+                                activity_date,
+                                prof.visitor_id,
+                                step.raw_minute,
+                                step.timestamp_str,
+                                step.page_title,
+                                step.short_page,
+                                page_path,
+                                step.views,
+                                step.events,
+                                step.engagement_seconds,
+                            ],
+                        )
+                        .map_err(|e| format!("Failed inserting live visitor step: {e}"))?;
+                    } else {
+                        tx.execute(
+                            r#"
+                            INSERT INTO visitor_steps (
+                                property_id, activity_date, visitor_id,
+                                raw_minute, timestamp_str, page_title, short_page,
+                                page_path, views, events, engagement_seconds, is_live_realtime
+                            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, 0)
+                            ON CONFLICT(
+                                property_id, activity_date, visitor_id,
+                                raw_minute, page_path, page_title
+                            ) DO UPDATE SET
+                                timestamp_str = excluded.timestamp_str,
+                                short_page = excluded.short_page,
+                                views = MAX(visitor_steps.views, excluded.views),
+                                events = MAX(visitor_steps.events, excluded.events),
+                                engagement_seconds = MAX(
+                                    visitor_steps.engagement_seconds,
+                                    excluded.engagement_seconds
+                                ),
+                                is_live_realtime = 0
+                            "#,
+                            params![
+                                prop,
+                                activity_date,
+                                prof.visitor_id,
+                                step.raw_minute,
+                                step.timestamp_str,
+                                step.page_title,
+                                step.short_page,
+                                page_path,
+                                step.views,
+                                step.events,
+                                step.engagement_seconds,
+                            ],
+                        )
+                        .map_err(|e| format!("Failed upserting visitor step: {e}"))?;
+                    }
+                }
+            }
+        }
+
+        tx.commit()
+            .map_err(|e| format!("Failed committing save_profiles tx: {e}"))?;
+        Ok(())
+    }
+
+    pub fn load_profiles(
+        &self,
+        domain: &str,
+        property_id: &str,
+        start_date: &str,
+        live_visitor_ids: &HashSet<String>,
+    ) -> Result<Vec<AnalyticsVisitorProfile>, String> {
+        let prop = property_id.trim();
+        if prop.is_empty() {
+            return Ok(Vec::new());
+        }
+        let cutoff = resolve_cutoff_date(start_date);
+        let conn = self.lock_conn()?;
+
+        let mut prof_stmt = conn
+            .prepare(
+                r#"
+                SELECT visitor_id, city, country_id, user_type, device_category, operating_system,
+                       active_users, total_views, total_events, total_engagement_seconds,
+                       first_seen, last_seen, last_raw_minute
+                FROM visitor_profiles
+                WHERE property_id = ?1 AND activity_date >= ?2
+                ORDER BY activity_date ASC, last_raw_minute ASC
+                "#,
+            )
+            .map_err(|e| format!("Failed preparing load_profiles query: {e}"))?;
+
+        let prof_rows = prof_stmt
+            .query_map(params![prop, cutoff], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, String>(3)?,
+                    row.get::<_, String>(4)?,
+                    row.get::<_, String>(5)?,
+                    row.get::<_, i64>(6)?,
+                    row.get::<_, i64>(7)?,
+                    row.get::<_, i64>(8)?,
+                    row.get::<_, i64>(9)?,
+                    row.get::<_, String>(10)?,
+                    row.get::<_, String>(11)?,
+                    row.get::<_, String>(12)?,
+                ))
+            })
+            .map_err(|e| format!("Failed querying visitor profiles: {e}"))?;
+
+        let mut merged: HashMap<String, AnalyticsVisitorProfile> = HashMap::new();
+        for item in prof_rows {
+            let (
+                vid,
+                city,
+                country_id,
+                user_type,
+                device_category,
+                operating_system,
+                active_users,
+                total_views,
+                total_events,
+                total_engagement_seconds,
+                first_seen,
+                last_seen,
+                last_raw_minute,
+            ) = item.map_err(|e| format!("Failed reading visitor profile row: {e}"))?;
+
+            if let Some(existing) = merged.get_mut(&vid) {
+                existing.active_users = existing.active_users.max(active_users.max(1));
+                existing.total_views += total_views;
+                existing.total_events += total_events;
+                existing.total_engagement_seconds += total_engagement_seconds;
+                if existing.first_seen.is_empty() && !first_seen.is_empty() {
+                    existing.first_seen = first_seen;
+                }
+                if last_raw_minute >= existing.last_raw_minute {
+                    existing.last_raw_minute = last_raw_minute;
+                    if !last_seen.is_empty() {
+                        existing.last_seen = last_seen;
+                    }
+                }
+            } else {
+                let is_live = live_visitor_ids.contains(&vid);
+                merged.insert(
+                    vid.clone(),
+                    AnalyticsVisitorProfile {
+                        visitor_id: vid,
+                        domain: domain.to_string(),
+                        property_id: prop.to_string(),
+                        city,
+                        country_id,
+                        user_type: if user_type.is_empty() {
+                            "new".to_string()
+                        } else {
+                            user_type
+                        },
+                        device_category,
+                        operating_system,
+                        active_users: active_users.max(1),
+                        total_views,
+                        total_events,
+                        total_engagement_seconds,
+                        first_seen,
+                        last_seen,
+                        last_raw_minute,
+                        is_live_now: is_live,
+                        steps: Vec::new(),
+                    },
+                );
+            }
+        }
+
+        let mut step_stmt = conn
+            .prepare(
+                r#"
+                SELECT visitor_id, raw_minute, timestamp_str, page_title, short_page,
+                       page_path, views, events, engagement_seconds, is_live_realtime
+                FROM visitor_steps
+                WHERE property_id = ?1 AND activity_date >= ?2
+                ORDER BY raw_minute ASC, page_title ASC
+                "#,
+            )
+            .map_err(|e| format!("Failed preparing visitor_steps query: {e}"))?;
+
+        let step_rows = step_stmt
+            .query_map(params![prop, cutoff], |row| {
+                let vid: String = row.get(0)?;
+                let raw_min: String = row.get(1)?;
+                let stored_ts: String = row.get(2)?;
+                let ts_str = if !raw_min.is_empty() {
+                    format_ga_minute(&raw_min)
+                } else {
+                    stored_ts
+                };
+                let path: String = row.get(5)?;
+                Ok((
+                    vid,
+                    AnalyticsVisitorStep {
+                        raw_minute: raw_min,
+                        timestamp_str: ts_str,
+                        page_title: row.get(3)?,
+                        short_page: row.get(4)?,
+                        page_path: if path.is_empty() {
+                            "/".to_string()
+                        } else {
+                            path
+                        },
+                        views: row.get(6)?,
+                        events: row.get(7)?,
+                        engagement_seconds: row.get(8)?,
+                        is_live_realtime: row.get::<_, i64>(9)? != 0,
+                    },
+                ))
+            })
+            .map_err(|e| format!("Failed querying visitor steps: {e}"))?;
+
+        let mut steps_by_visitor: HashMap<String, Vec<AnalyticsVisitorStep>> = HashMap::new();
+        for item in step_rows {
+            let (vid, step) = item.map_err(|e| format!("Failed reading visitor step row: {e}"))?;
+            steps_by_visitor.entry(vid).or_default().push(step);
+        }
+
+        let mut profiles: Vec<AnalyticsVisitorProfile> = merged
+            .into_iter()
+            .map(|(vid, mut prof)| {
+                if let Some(mut v_steps) = steps_by_visitor.remove(&vid) {
+                    if !v_steps.is_empty() {
+                        v_steps.sort_by(|a, b| {
+                            a.raw_minute
+                                .cmp(&b.raw_minute)
+                                .then_with(|| a.page_title.cmp(&b.page_title))
+                        });
+                        prof.first_seen = v_steps[0].timestamp_str.clone();
+                        prof.last_seen = v_steps[v_steps.len() - 1].timestamp_str.clone();
+                        let max_raw = v_steps[v_steps.len() - 1].raw_minute.clone();
+                        if max_raw > prof.last_raw_minute {
+                            prof.last_raw_minute = max_raw;
+                        }
+                        let sum_views: i64 = v_steps.iter().map(|s| s.views).sum();
+                        let sum_events: i64 = v_steps.iter().map(|s| s.events).sum();
+                        let sum_eng: i64 = v_steps.iter().map(|s| s.engagement_seconds).sum();
+                        prof.total_views = prof.total_views.max(sum_views);
+                        prof.total_events = prof.total_events.max(sum_events);
+                        prof.total_engagement_seconds =
+                            prof.total_engagement_seconds.max(sum_eng);
+                        prof.steps = v_steps;
+                    }
+                }
+                prof
+            })
+            .collect();
+
+        profiles.sort_by(|a, b| {
+            b.is_live_now
+                .cmp(&a.is_live_now)
+                .then_with(|| b.last_raw_minute.cmp(&a.last_raw_minute))
+                .then_with(|| b.total_events.cmp(&a.total_events))
+        });
+
+        Ok(profiles)
+    }
+
+    pub fn load_daily_summaries(
+        &self,
+        property_id: &str,
+        start_date: &str,
+    ) -> Result<Vec<AnalyticsDailySummaryRow>, String> {
+        let prop = property_id.trim();
+        if prop.is_empty() {
+            return Ok(Vec::new());
+        }
+        let cutoff = resolve_cutoff_date(start_date);
+        let conn = self.lock_conn()?;
+        let mut stmt = conn
+            .prepare(
+                r#"
+                SELECT
+                    activity_date,
+                    COALESCE(SUM(active_users), 0) AS total_visitors,
+                    COALESCE(SUM(CASE WHEN LOWER(user_type) = 'new' THEN active_users ELSE 0 END), 0) AS new_visitors,
+                    COALESCE(SUM(CASE WHEN LOWER(user_type) = 'returning' THEN active_users ELSE 0 END), 0) AS returning_visitors,
+                    COALESCE(SUM(total_views), 0) AS total_views,
+                    COALESCE(SUM(total_events), 0) AS total_events,
+                    COALESCE(SUM(total_engagement_seconds), 0) AS total_engagement_seconds
+                FROM visitor_profiles
+                WHERE property_id = ?1 AND activity_date >= ?2
+                GROUP BY activity_date
+                ORDER BY activity_date ASC
+                "#,
+            )
+            .map_err(|e| format!("Failed preparing daily summaries query: {e}"))?;
+
+        let rows = stmt
+            .query_map(params![prop, cutoff], |row| {
+                Ok(AnalyticsDailySummaryRow {
+                    activity_date: row.get(0)?,
+                    total_visitors: row.get(1)?,
+                    new_visitors: row.get(2)?,
+                    returning_visitors: row.get(3)?,
+                    total_views: row.get(4)?,
+                    total_events: row.get(5)?,
+                    total_engagement_seconds: row.get(6)?,
+                })
+            })
+            .map_err(|e| format!("Failed querying daily summaries: {e}"))?;
+
+        let mut out = Vec::new();
+        for r in rows {
+            out.push(r.map_err(|e| format!("Failed reading daily summary row: {e}"))?);
+        }
+        Ok(out)
+    }
+
+    /// Compare naive timestamp age in minutes for background scheduling.
+    pub fn minutes_since_iso(iso_ts: &str) -> Option<i64> {
+        if let Ok(dt) = chrono::DateTime::parse_from_rfc3339(iso_ts.trim()) {
+            return Some((Utc::now() - dt.with_timezone(&Utc)).num_minutes());
+        }
+        if let Ok(ndt) = NaiveDateTime::parse_from_str(iso_ts.trim(), "%Y-%m-%dT%H:%M:%S") {
+            let now_naive = Local::now().naive_local();
+            return Some((now_naive - ndt).num_minutes());
+        }
+        None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample_service_account_json() -> String {
+        // Generate an ephemeral valid RSA PKCS#8 keypair at runtime or use test vector?
+        // Actually `upsert_domain` validates RSA PKCS#8 via `parse_service_account_json`.
+        // Let's test `upsert_domain` rejection on empty/invalid JSON, plus direct SQLite profile/summary methods!
+        r#"{"type":"service_account","project_id":"demo","client_email":"sa@demo.iam.gserviceaccount.com","private_key":"invalid"}"#.to_string()
+    }
+
+    #[test]
+    fn test_resolve_cutoff_date() {
+        assert_eq!(resolve_cutoff_date("all"), "0000-00-00");
+        assert_eq!(resolve_cutoff_date("2026-11-15"), "2026-11-15");
+        assert_eq!(ga4_api_start_date("all"), "90daysAgo");
+        assert_eq!(ga4_api_start_date("today"), "today");
+    }
+
+    #[test]
+    fn test_upsert_domain_requires_credentials_for_new_domain() {
+        let db = AnalyticsDb::open_in_memory().unwrap();
+        let res = db.upsert_domain(AnalyticsDomainConfigInput {
+            domain: "example.com".to_string(),
+            property_id: "123456789".to_string(),
+            display_name: None,
+            credentials_json: String::new(),
+            enabled: true,
+            poll_interval_seconds: 20,
+            daily_sync_minutes: 15,
+            sound_alerts: true,
+        });
+        assert!(res.is_err());
+
+        let invalid_res = db.upsert_domain(AnalyticsDomainConfigInput {
+            domain: "example.com".to_string(),
+            property_id: "123456789".to_string(),
+            display_name: None,
+            credentials_json: sample_service_account_json(),
+            enabled: true,
+            poll_interval_seconds: 20,
+            daily_sync_minutes: 15,
+            sound_alerts: true,
+        });
+        assert!(invalid_res.is_err());
+    }
+
+    #[test]
+    fn test_save_and_load_profiles_rollup_and_summaries() {
+        let db = AnalyticsDb::open_in_memory().unwrap();
+        let p1 = AnalyticsVisitorProfile {
+            visitor_id: "Chicago|US|new|desktop|Linux".to_string(),
+            domain: "example.com".to_string(),
+            property_id: "999888777".to_string(),
+            city: "Chicago".to_string(),
+            country_id: "US".to_string(),
+            user_type: "new".to_string(),
+            device_category: "desktop".to_string(),
+            operating_system: "Linux".to_string(),
+            active_users: 1,
+            total_views: 4,
+            total_events: 8,
+            total_engagement_seconds: 90,
+            first_seen: "10:00 AM".to_string(),
+            last_seen: "10:05 AM".to_string(),
+            last_raw_minute: "202611281005".to_string(),
+            is_live_now: false,
+            steps: vec![
+                AnalyticsVisitorStep {
+                    raw_minute: "202611281000".to_string(),
+                    timestamp_str: "10:00 AM".to_string(),
+                    page_title: "Home".to_string(),
+                    short_page: "Home".to_string(),
+                    page_path: "/".to_string(),
+                    views: 2,
+                    events: 4,
+                    engagement_seconds: 40,
+                    is_live_realtime: false,
+                },
+                AnalyticsVisitorStep {
+                    raw_minute: "202611291005".to_string(),
+                    timestamp_str: "10:05 AM".to_string(),
+                    page_title: "Pricing".to_string(),
+                    short_page: "Pricing".to_string(),
+                    page_path: "/pricing".to_string(),
+                    views: 2,
+                    events: 4,
+                    engagement_seconds: 50,
+                    is_live_realtime: false,
+                },
+            ],
+        };
+        let p2 = AnalyticsVisitorProfile {
+            visitor_id: "Fox Lake|US|returning|mobile|Android".to_string(),
+            domain: "example.com".to_string(),
+            property_id: "999888777".to_string(),
+            city: "Fox Lake".to_string(),
+            country_id: "US".to_string(),
+            user_type: "returning".to_string(),
+            device_category: "mobile".to_string(),
+            operating_system: "Android".to_string(),
+            active_users: 2,
+            total_views: 5,
+            total_events: 11,
+            total_engagement_seconds: 120,
+            first_seen: "11:00 AM".to_string(),
+            last_seen: "11:10 AM".to_string(),
+            last_raw_minute: "202611291110".to_string(),
+            is_live_now: true,
+            steps: vec![AnalyticsVisitorStep {
+                raw_minute: "202611291110".to_string(),
+                timestamp_str: "11:10 AM".to_string(),
+                page_title: "Dashboard".to_string(),
+                short_page: "Dashboard".to_string(),
+                page_path: "/dashboard".to_string(),
+                views: 5,
+                events: 11,
+                engagement_seconds: 120,
+                is_live_realtime: false,
+            }],
+        };
+
+        db.save_profiles("example.com", "999888777", &[p1, p2])
+            .unwrap();
+
+        let mut live_ids = HashSet::new();
+        live_ids.insert("Fox Lake|US|returning|mobile|Android".to_string());
+        let loaded = db
+            .load_profiles("example.com", "999888777", "all", &live_ids)
+            .unwrap();
+        assert_eq!(loaded.len(), 2);
+        assert!(loaded[0].is_live_now);
+        assert_eq!(loaded[0].user_type, "returning");
+        assert_eq!(loaded[1].steps.len(), 2);
+
+        let summaries = db.load_daily_summaries("999888777", "all").unwrap();
+        assert_eq!(summaries.len(), 2);
+        assert_eq!(summaries[0].activity_date, "2026-11-28");
+        assert_eq!(summaries[0].new_visitors, 1);
+        assert_eq!(summaries[1].activity_date, "2026-11-29");
+        assert_eq!(summaries[1].new_visitors, 1);
+        assert_eq!(summaries[1].returning_visitors, 2);
+    }
+
+    #[test]
+    fn test_flagged_pages_and_alerts() {
+        let db = AnalyticsDb::open_in_memory().unwrap();
+        let saved = db
+            .set_flagged_pages(
+                "example.com",
+                &[
+                    "Checkout".to_string(),
+                    "checkout".to_string(),
+                    "Pricing".to_string(),
+                ],
+            )
+            .unwrap();
+        assert_eq!(saved.len(), 2);
+        let fetched = db.get_flagged_pages("example.com").unwrap();
+        assert_eq!(fetched, vec!["Checkout".to_string(), "Pricing".to_string()]);
+
+        db.insert_alert(
+            "example.com",
+            "123",
+            "returning",
+            "Chicago, US",
+            "Pricing",
+            "Returning visitor from Chicago, US",
+        )
+        .unwrap();
+        let alerts = db.list_alerts(Some("example.com"), 20).unwrap();
+        assert_eq!(alerts.len(), 1);
+        assert_eq!(alerts[0].alert_type, "returning");
+
+        db.clear_alerts(Some("example.com")).unwrap();
+        assert!(db.list_alerts(Some("example.com"), 20).unwrap().is_empty());
+    }
+}

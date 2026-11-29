@@ -16,6 +16,13 @@
   --dt-scroll-track: #f1f5f9;
   --dt-scroll-thumb: #cbd5e1;
   --dt-scroll-thumb-hover: #94a3b8;
+  --dt-map-ocean: #e2edf8;
+  --dt-map-grid: #cbd5e1;
+  --dt-map-land: #ffffff;
+  --dt-map-coast: #94a3b8;
+  --dt-map-border: #cbd5e1;
+  --dt-map-us-border: #cbd5e1;
+  --dt-map-pin-stroke: #ffffff;
 }
 
 :root.dark {
@@ -32,6 +39,13 @@
   --dt-scroll-track: #0b0f17;
   --dt-scroll-thumb: #273244;
   --dt-scroll-thumb-hover: #38465e;
+  --dt-map-ocean: #0b1222;
+  --dt-map-grid: #1e293b;
+  --dt-map-land: #17253d;
+  --dt-map-coast: #334155;
+  --dt-map-border: #283854;
+  --dt-map-us-border: #2c3e5e;
+  --dt-map-pin-stroke: #f8fafc;
 }
 
 @theme inline {

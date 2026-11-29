@@ -1,5 +1,11 @@
-use tauri::Emitter;
+use tauri::{Emitter, State};
 
+use crate::analytics::models::{
+    AnalyticsAlertRecord, AnalyticsConnectionTestResult, AnalyticsDailyActivityResponse,
+    AnalyticsDomainConfigInput, AnalyticsDomainConfigSummary, AnalyticsDomainSyncStatus,
+    AnalyticsPollResult, AnalyticsRealtimeSnapshot,
+};
+use crate::analytics::{ga4, AnalyticsState};
 use crate::dns;
 use crate::models::{
     BulkDomainResult, CtHistoryReport, DnsOnlyResult, DnsQueryReport, DnsTraceReport,
@@ -146,4 +152,186 @@ pub async fn deep_scan_ip(
         let _ = app.emit("ip-scan-progress", &evt);
     })
     .await
+}
+
+#[tauri::command]
+pub async fn analytics_list_domains(
+    state: State<'_, AnalyticsState>,
+) -> Result<Vec<AnalyticsDomainConfigSummary>, String> {
+    state.db.list_domains()
+}
+
+#[tauri::command]
+pub async fn analytics_save_domain(
+    state: State<'_, AnalyticsState>,
+    input: AnalyticsDomainConfigInput,
+) -> Result<AnalyticsDomainConfigSummary, String> {
+    let saved = state.db.upsert_domain(input)?;
+    state.reset_client_state(&saved.domain).await;
+    Ok(saved)
+}
+
+#[tauri::command]
+pub async fn analytics_delete_domain(
+    state: State<'_, AnalyticsState>,
+    domain: String,
+    delete_history: bool,
+) -> Result<(), String> {
+    let norm = dns::normalize_domain(&domain)?;
+    state.db.delete_domain(&norm, delete_history)?;
+    state.reset_client_state(&norm).await;
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn analytics_test_connection(
+    state: State<'_, AnalyticsState>,
+    domain: String,
+    property_id: String,
+    credentials_json: String,
+) -> Result<AnalyticsConnectionTestResult, String> {
+    let resolved_creds = if credentials_json.trim().is_empty() {
+        let rec = state.db.get_domain_record(&domain)?;
+        rec.credentials_json
+    } else {
+        credentials_json
+    };
+    ga4::test_connection(&state.http, &domain, &property_id, &resolved_creds).await
+}
+
+#[tauri::command]
+pub async fn analytics_fetch_realtime(
+    state: State<'_, AnalyticsState>,
+    domain: String,
+    force_refresh: Option<bool>,
+) -> Result<AnalyticsPollResult, String> {
+    let record = state.db.get_domain_record(&domain)?;
+    let client_lock = state.get_or_create_client_state(&record.summary.domain).await;
+    let mut client = client_lock.lock().await;
+    let res = ga4::fetch_realtime_poll(
+        &state.http,
+        &state.db,
+        &mut client,
+        &record,
+        force_refresh.unwrap_or(false),
+    )
+    .await;
+    if let Err(ref err) = res {
+        let _ = state
+            .db
+            .update_domain_sync_status(&record.summary.domain, None, None, Some(err));
+    }
+    res
+}
+
+#[tauri::command]
+pub async fn analytics_fetch_daily_activity(
+    state: State<'_, AnalyticsState>,
+    domain: String,
+    start_date: Option<String>,
+    force_refresh: Option<bool>,
+) -> Result<AnalyticsDailyActivityResponse, String> {
+    let record = state.db.get_domain_record(&domain)?;
+    let client_lock = state.get_or_create_client_state(&record.summary.domain).await;
+    let mut client = client_lock.lock().await;
+    ga4::fetch_daily_visitor_activity(
+        &state.http,
+        &state.db,
+        &mut client,
+        &record,
+        start_date.as_deref().unwrap_or("today"),
+        force_refresh.unwrap_or(false),
+    )
+    .await
+}
+
+#[tauri::command]
+pub async fn analytics_sync_all_daily(
+    state: State<'_, AnalyticsState>,
+) -> Result<Vec<AnalyticsDomainSyncStatus>, String> {
+    let domains = state.db.list_domains()?;
+    let mut statuses = Vec::new();
+    for dom in domains.into_iter().filter(|d| d.enabled) {
+        let record = match state.db.get_domain_record(&dom.domain) {
+            Ok(r) => r,
+            Err(e) => {
+                statuses.push(AnalyticsDomainSyncStatus {
+                    domain: dom.domain,
+                    property_id: dom.property_id,
+                    ok: false,
+                    profiles_saved: 0,
+                    error: Some(e),
+                });
+                continue;
+            }
+        };
+        let client_lock = state.get_or_create_client_state(&record.summary.domain).await;
+        let mut client = client_lock.lock().await;
+        match ga4::fetch_daily_visitor_activity(
+            &state.http,
+            &state.db,
+            &mut client,
+            &record,
+            "today",
+            true,
+        )
+        .await
+        {
+            Ok(resp) => {
+                statuses.push(AnalyticsDomainSyncStatus {
+                    domain: record.summary.domain,
+                    property_id: record.summary.property_id,
+                    ok: !resp.from_db_only,
+                    profiles_saved: resp.profiles.len(),
+                    error: resp.warning,
+                });
+            }
+            Err(e) => {
+                statuses.push(AnalyticsDomainSyncStatus {
+                    domain: record.summary.domain,
+                    property_id: record.summary.property_id,
+                    ok: false,
+                    profiles_saved: 0,
+                    error: Some(e),
+                });
+            }
+        }
+    }
+    Ok(statuses)
+}
+
+#[tauri::command]
+pub async fn analytics_set_flagged_pages(
+    state: State<'_, AnalyticsState>,
+    domain: String,
+    pages: Vec<String>,
+) -> Result<Vec<String>, String> {
+    state.db.set_flagged_pages(&domain, &pages)
+}
+
+#[tauri::command]
+pub async fn analytics_list_alerts(
+    state: State<'_, AnalyticsState>,
+    domain: Option<String>,
+    limit: Option<u32>,
+) -> Result<Vec<AnalyticsAlertRecord>, String> {
+    state
+        .db
+        .list_alerts(domain.as_deref(), limit.unwrap_or(100))
+}
+
+#[tauri::command]
+pub async fn analytics_clear_alerts(
+    state: State<'_, AnalyticsState>,
+    domain: Option<String>,
+) -> Result<(), String> {
+    state.db.clear_alerts(domain.as_deref())
+}
+
+#[tauri::command]
+pub async fn analytics_get_cached_snapshot(
+    state: State<'_, AnalyticsState>,
+    domain: String,
+) -> Result<Option<AnalyticsRealtimeSnapshot>, String> {
+    state.db.load_snapshot_cache(&domain)
 }

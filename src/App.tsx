@@ -3,6 +3,7 @@ import {
   AlertCircle,
   AlertTriangle,
   ArrowRight,
+  BarChart3,
   Bell,
   Bookmark,
   Clock,
@@ -37,6 +38,7 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { BulkCheckerPanel } from "./components/BulkCheckerPanel";
+import { AnalyticsPanel } from "./components/AnalyticsPanel";
 import { DnsDiffPanel } from "./components/DnsDiffPanel";
 import { DnsTracePanel } from "./components/DnsTracePanel";
 import { DomainHealthPanel } from "./components/DomainHealthPanel";
@@ -111,6 +113,23 @@ import {
   type WatchlistSettings,
   type WatchlistSnapshot,
 } from "./lib/watchlist";
+import {
+  analyticsFetchDailyActivity,
+  analyticsFetchRealtime,
+  analyticsGetCachedSnapshot,
+  analyticsListAlerts,
+  analyticsListDomains,
+  analyticsSyncAllDaily,
+  playFlaggedPageChime,
+  playNewVisitorChime,
+  playReturningVisitorChime,
+  sendAnalyticsDesktopNotification,
+} from "./lib/analyticsApi";
+import type {
+  AnalyticsAlertRecord,
+  AnalyticsDomainConfigSummary,
+  AnalyticsRealtimeSnapshot,
+} from "./types/analytics";
 import type {
   BulkDomainResult,
   DnsQueryReport,
@@ -126,6 +145,7 @@ type WorkspaceMode =
   | "watchlist"
   | "bulk"
   | "monitor"
+  | "analytics"
   | "utilities";
 
 type ActiveTab =
@@ -142,6 +162,7 @@ type ActiveTab =
   | "ports"
   | "whois"
   | "website"
+  | "analytics"
   | "diff"
   | "zone";
 
@@ -546,6 +567,260 @@ export function App() {
       window.clearInterval(intervalId);
     };
   }, [runWatchlistCheck]);
+
+  // -------------------------------------------------------------------------
+  // Google Analytics 4 (GA4) State & Background Schedulers
+  // -------------------------------------------------------------------------
+  const [analyticsDomains, setAnalyticsDomains] = useState<
+    AnalyticsDomainConfigSummary[]
+  >([]);
+  const [selectedAnalyticsDomain, setSelectedAnalyticsDomain] = useState<
+    string | null
+  >(null);
+  const [analyticsSnapshots, setAnalyticsSnapshots] = useState<
+    Record<string, AnalyticsRealtimeSnapshot>
+  >({});
+  const [analyticsAlerts, setAnalyticsAlerts] = useState<
+    AnalyticsAlertRecord[]
+  >([]);
+  const [analyticsPollingEnabled, setAnalyticsPollingEnabled] = useState(true);
+  const [analyticsSyncingAll, setAnalyticsSyncingAll] = useState(false);
+
+  const analyticsDomainsRef = useRef<AnalyticsDomainConfigSummary[]>([]);
+  const selectedAnalyticsDomainRef = useRef<string | null>(null);
+  const analyticsPollingEnabledRef = useRef<boolean>(true);
+  const analyticsLastPollAtRef = useRef<Record<string, number>>({});
+  const analyticsPollInFlightRef = useRef<boolean>(false);
+  const analyticsDailyInFlightRef = useRef<boolean>(false);
+  const workspaceRef = useRef<WorkspaceMode>(workspace);
+  const activeTabRef = useRef<ActiveTab>(activeTab);
+  const reportDomainRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    analyticsDomainsRef.current = analyticsDomains;
+  }, [analyticsDomains]);
+
+  useEffect(() => {
+    selectedAnalyticsDomainRef.current = selectedAnalyticsDomain;
+  }, [selectedAnalyticsDomain]);
+
+  useEffect(() => {
+    analyticsPollingEnabledRef.current = analyticsPollingEnabled;
+  }, [analyticsPollingEnabled]);
+
+  useEffect(() => {
+    workspaceRef.current = workspace;
+    activeTabRef.current = activeTab;
+    reportDomainRef.current = report?.domain ?? null;
+  }, [workspace, activeTab, report?.domain]);
+
+  const refreshAnalyticsDomains = useCallback(async () => {
+    try {
+      const list = await analyticsListDomains();
+      analyticsDomainsRef.current = list;
+      setAnalyticsDomains(list);
+      setSelectedAnalyticsDomain((prev) => {
+        if (prev && list.some((d) => d.domain.toLowerCase() === prev.toLowerCase())) {
+          return prev;
+        }
+        return list[0]?.domain ?? null;
+      });
+      // Hydrate any missing cached snapshots from SQLite
+      await Promise.all(
+        list.map(async (d) => {
+          try {
+            const cached = await analyticsGetCachedSnapshot(d.domain);
+            if (cached) {
+              setAnalyticsSnapshots((prev) =>
+                prev[d.domain] ? prev : { ...prev, [d.domain]: cached },
+              );
+            }
+          } catch {
+            // Ignore cache read error
+          }
+        }),
+      );
+    } catch {
+      // Ignore startup error
+    }
+  }, []);
+
+  const refreshAnalyticsAlerts = useCallback(async () => {
+    try {
+      const rows = await analyticsListAlerts(null, 150);
+      setAnalyticsAlerts(rows);
+    } catch {
+      // Ignore alert load error
+    }
+  }, []);
+
+  const pollAnalyticsDomain = useCallback(
+    async (targetDomain: string, forceRefresh = false) => {
+      const cfg = analyticsDomainsRef.current.find(
+        (d) => d.domain.toLowerCase() === targetDomain.toLowerCase(),
+      );
+      if (!cfg) return;
+      analyticsLastPollAtRef.current[cfg.domain] = Date.now();
+      try {
+        const res = await analyticsFetchRealtime(cfg.domain, forceRefresh);
+        setAnalyticsSnapshots((prev) => ({
+          ...prev,
+          [cfg.domain]: res.snapshot,
+        }));
+        if (res.new_alerts.length > 0) {
+          setAnalyticsAlerts((prev) =>
+            [...res.new_alerts, ...prev].slice(0, 150),
+          );
+        }
+        if (cfg.sound_alerts) {
+          if (res.flagged_page_hits.length > 0) {
+            playFlaggedPageChime();
+          } else if (res.new_user_arrived) {
+            playNewVisitorChime();
+          } else if (res.returning_user_arrived) {
+            playReturningVisitorChime();
+          }
+        }
+        if (res.flagged_page_hits.length > 0) {
+          const hit = res.flagged_page_hits[0];
+          sendAnalyticsDesktopNotification(
+            `${cfg.domain} — Flagged Page Hit`,
+            `${hit.page_title} from ${hit.location_name}`,
+            () => setWorkspace("analytics"),
+          );
+        } else if (res.new_user_arrived || res.returning_user_arrived) {
+          const kind = res.returning_user_arrived ? "Returning" : "New";
+          sendAnalyticsDesktopNotification(
+            `${cfg.domain} — ${kind} Visitor`,
+            `${res.snapshot.active_users} active user(s) on site`,
+            () => setWorkspace("analytics"),
+          );
+        }
+      } catch {
+        await refreshAnalyticsDomains();
+      }
+    },
+    [refreshAnalyticsDomains],
+  );
+
+  const handleSyncAllAnalytics = useCallback(async () => {
+    if (analyticsSyncingAll) return;
+    setAnalyticsSyncingAll(true);
+    try {
+      const statuses = await analyticsSyncAllDaily();
+      await refreshAnalyticsDomains();
+      const okCount = statuses.filter((s) => s.ok).length;
+      const failCount = statuses.length - okCount;
+      if (statuses.length === 0) {
+        notify("No enabled GA4 domains to sync");
+      } else if (failCount === 0) {
+        notify(`Synced daily GA4 activity for ${okCount} domain(s) to SQLite`);
+      } else {
+        notify(`Synced ${okCount} domain(s), ${failCount} failed`);
+      }
+    } catch (err) {
+      notify(`Sync failed: ${String(err)}`);
+    } finally {
+      setAnalyticsSyncingAll(false);
+    }
+  }, [analyticsSyncingAll, notify, refreshAnalyticsDomains]);
+
+  useEffect(() => {
+    void refreshAnalyticsDomains();
+    void refreshAnalyticsAlerts();
+  }, [refreshAnalyticsDomains, refreshAnalyticsAlerts]);
+
+  // Live poll scheduler (checks every 1s against active domain poll_interval_seconds)
+  useEffect(() => {
+    const id = window.setInterval(() => {
+      if (!analyticsPollingEnabledRef.current || analyticsPollInFlightRef.current)
+        return;
+      const list = analyticsDomainsRef.current;
+      if (list.length === 0) return;
+
+      let candidate: AnalyticsDomainConfigSummary | undefined;
+      if (
+        workspaceRef.current === "inspector" &&
+        activeTabRef.current === "analytics" &&
+        reportDomainRef.current
+      ) {
+        candidate = list.find(
+          (d) =>
+            d.enabled &&
+            d.domain.toLowerCase() === reportDomainRef.current?.toLowerCase(),
+        );
+      }
+      if (!candidate && selectedAnalyticsDomainRef.current) {
+        candidate = list.find(
+          (d) =>
+            d.enabled &&
+            d.domain.toLowerCase() ===
+              selectedAnalyticsDomainRef.current?.toLowerCase(),
+        );
+      }
+      if (!candidate) {
+        candidate = list.find((d) => d.enabled);
+      }
+      if (!candidate) return;
+
+      const lastPoll = analyticsLastPollAtRef.current[candidate.domain] ?? 0;
+      const intervalMs = Math.max(5, candidate.poll_interval_seconds) * 1000;
+      if (Date.now() - lastPoll >= intervalMs) {
+        analyticsPollInFlightRef.current = true;
+        void pollAnalyticsDomain(candidate.domain, false).finally(() => {
+          analyticsPollInFlightRef.current = false;
+        });
+      }
+    }, 1000);
+
+    return () => window.clearInterval(id);
+  }, [pollAnalyticsDomain]);
+
+  // Multi-domain background daily-activity DB syncer (runs every 60s)
+  useEffect(() => {
+    const runDueDailySyncs = async () => {
+      if (analyticsDailyInFlightRef.current) return;
+      const enabledDomains = analyticsDomainsRef.current.filter(
+        (d) => d.enabled,
+      );
+      if (enabledDomains.length === 0) return;
+
+      const nowMs = Date.now();
+      const due = enabledDomains.filter((d) => {
+        if (!d.last_daily_sync_at) return true;
+        const ts = Date.parse(d.last_daily_sync_at);
+        if (Number.isNaN(ts)) return true;
+        return nowMs - ts >= Math.max(1, d.daily_sync_minutes) * 60_000;
+      });
+      if (due.length === 0) return;
+
+      analyticsDailyInFlightRef.current = true;
+      try {
+        for (const dom of due) {
+          try {
+            await analyticsFetchDailyActivity(dom.domain, "today", false);
+          } catch {
+            // Domain sync status & warning persisted in SQLite
+          }
+        }
+        await refreshAnalyticsDomains();
+      } finally {
+        analyticsDailyInFlightRef.current = false;
+      }
+    };
+
+    const startupTimer = window.setTimeout(() => {
+      void runDueDailySyncs();
+    }, 8000);
+    const intervalId = window.setInterval(() => {
+      void runDueDailySyncs();
+    }, 60000);
+
+    return () => {
+      window.clearTimeout(startupTimer);
+      window.clearInterval(intervalId);
+    };
+  }, [refreshAnalyticsDomains]);
 
   const addDomainsToWatchlist = useCallback(
     (
@@ -1088,10 +1363,14 @@ export function App() {
                 ["watchlist", "Watchlist", Bookmark],
                 ["bulk", "Bulk Checker", ListChecks],
                 ["monitor", "Live Monitor", Radio],
+                ["analytics", "Analytics", BarChart3],
                 ["utilities", "Utilities", Wrench],
               ] as const
             ).map(([id, label, Icon]) => {
               const active = workspace === id;
+              const selectedSnap = selectedAnalyticsDomain
+                ? analyticsSnapshots[selectedAnalyticsDomain]
+                : undefined;
               return (
                 <button
                   key={id}
@@ -1112,6 +1391,13 @@ export function App() {
                       {watchlistAlertsCount}
                     </span>
                   )}
+                  {id === "analytics" &&
+                    selectedSnap &&
+                    selectedSnap.active_users > 0 && (
+                      <span className="rounded-full bg-emerald-500/20 px-1.5 py-0.2 font-mono text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
+                        {selectedSnap.active_users}
+                      </span>
+                    )}
                 </button>
               );
             })}
@@ -1405,6 +1691,30 @@ export function App() {
               />
             )}
 
+            {workspace === "analytics" && (
+              <AnalyticsPanel
+                domains={analyticsDomains}
+                selectedDomain={selectedAnalyticsDomain}
+                onSelectDomain={setSelectedAnalyticsDomain}
+                snapshotsByDomain={analyticsSnapshots}
+                pollingEnabled={analyticsPollingEnabled}
+                onTogglePolling={() => setAnalyticsPollingEnabled((v) => !v)}
+                syncingAll={analyticsSyncingAll}
+                onSyncAll={() => void handleSyncAllAnalytics()}
+                onPollDomainNow={pollAnalyticsDomain}
+                onDomainsChanged={refreshAnalyticsDomains}
+                alerts={analyticsAlerts}
+                onRefreshAlerts={refreshAnalyticsAlerts}
+                onOpenInInspector={(d) => {
+                  setWorkspace("inspector");
+                  setDomain(d);
+                  setActiveTab("records");
+                  void runLookup(d, { fromNavigation: true });
+                }}
+                onNotify={notify}
+              />
+            )}
+
             {workspace === "utilities" && (
               <UtilitiesPanel
                 defaultDomain={report?.domain || domain}
@@ -1676,6 +1986,25 @@ export function App() {
                             <span className="rounded-full bg-surface-alt px-1.5 py-0.2 font-mono text-[10px] text-ink-secondary">
                               {report.website.technologies.length}
                             </span>
+                          )}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setActiveTab("analytics")}
+                          className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition ${
+                            activeTab === "analytics"
+                              ? "bg-sky-500/15 text-sky-700 ring-1 ring-sky-500/30 dark:text-sky-300"
+                              : "text-ink-muted hover:bg-surface-alt hover:text-ink"
+                          }`}
+                        >
+                          <BarChart3 className="h-3.5 w-3.5" />
+                          Analytics
+                          {analyticsDomains.some(
+                            (d) =>
+                              d.domain.toLowerCase() ===
+                              report.domain.toLowerCase(),
+                          ) && (
+                            <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
                           )}
                         </button>
                         <button
@@ -2124,6 +2453,27 @@ export function App() {
                           </button>
                         </div>
                       ))}
+
+                    {activeTab === "analytics" && (
+                      <AnalyticsPanel
+                        domains={analyticsDomains}
+                        selectedDomain={report.domain}
+                        onSelectDomain={setSelectedAnalyticsDomain}
+                        lockedDomain={report.domain}
+                        snapshotsByDomain={analyticsSnapshots}
+                        pollingEnabled={analyticsPollingEnabled}
+                        onTogglePolling={() =>
+                          setAnalyticsPollingEnabled((v) => !v)
+                        }
+                        syncingAll={analyticsSyncingAll}
+                        onSyncAll={() => void handleSyncAllAnalytics()}
+                        onPollDomainNow={pollAnalyticsDomain}
+                        onDomainsChanged={refreshAnalyticsDomains}
+                        alerts={analyticsAlerts}
+                        onRefreshAlerts={refreshAnalyticsAlerts}
+                        onNotify={notify}
+                      />
+                    )}
 
                     {activeTab === "diff" && (
                       <DnsDiffPanel
