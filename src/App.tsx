@@ -1468,75 +1468,24 @@ export function App() {
       />
 
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
-        <header className="flex items-center justify-between gap-3 border-b border-line bg-chrome px-6 py-3">
-          <div className="flex items-center gap-2.5">
-            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-sky-500/15 ring-1 ring-sky-500/30">
-              <Globe2 className="h-4 w-4 text-sky-600 dark:text-sky-400" />
+        <header className="shrink-0 border-b border-line bg-chrome">
+          {/* Row 1: Brand Lockup & Global Utility Controls */}
+          <div className="flex items-center justify-between gap-3 border-b border-line/60 px-5 py-2">
+            <div className="flex min-w-0 items-center gap-2.5">
+              <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-sky-500/15 ring-1 ring-sky-500/30">
+                <Globe2 className="h-4 w-4 text-sky-600 dark:text-sky-400" />
+              </div>
+              <div className="flex min-w-0 items-baseline gap-2.5">
+                <h1 className="whitespace-nowrap text-sm font-semibold tracking-tight text-ink">
+                  Domain Tools
+                </h1>
+                <span className="hidden truncate text-[11px] text-ink-muted lg:inline">
+                  DNS, Security, SEO &amp; Analytics
+                </span>
+              </div>
             </div>
-            <div>
-              <h1 className="text-sm font-semibold tracking-tight text-ink">
-                Domain Tools
-              </h1>
-              <p className="text-[11px] text-ink-muted">
-                DNS, health audit, SSL/TLS, trace, lookalikes, watchlist &amp; live monitor
-              </p>
-            </div>
-          </div>
 
-          <div
-            className="inline-flex items-center rounded-lg border border-line bg-surface-alt p-0.5"
-            role="tablist"
-            aria-label="Workspace mode"
-          >
-            {(
-              [
-                ["home", "Home", LayoutDashboard],
-                ["inspector", "Domain Inspector", Globe2],
-                ["ip-scan", "IP Deep Scan", Radar],
-                ["watchlist", "Watchlist", Bookmark],
-                ["bulk", "Bulk Checker", ListChecks],
-                ["monitor", "Live Monitor", Radio],
-                ["analytics", "Analytics", BarChart3],
-                ["utilities", "Utilities", Wrench],
-              ] as const
-            ).map(([id, label, Icon]) => {
-              const active = workspace === id;
-              const selectedSnap = selectedAnalyticsDomain
-                ? analyticsSnapshots[selectedAnalyticsDomain]
-                : undefined;
-              return (
-                <button
-                  key={id}
-                  type="button"
-                  role="tab"
-                  aria-selected={active}
-                  onClick={() => setWorkspace(id)}
-                  className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition ${
-                    active
-                      ? "bg-surface text-ink shadow-sm ring-1 ring-line"
-                      : "text-ink-muted hover:text-ink"
-                  }`}
-                >
-                  <Icon className="h-3.5 w-3.5 text-sky-600 dark:text-sky-400" />
-                  <span className="hidden md:inline">{label}</span>
-                  {id === "watchlist" && watchlistAlertsCount > 0 && (
-                    <span className="rounded-full bg-amber-500/20 px-1.5 py-0.2 font-mono text-[10px] font-bold text-amber-700 dark:text-amber-300">
-                      {watchlistAlertsCount}
-                    </span>
-                  )}
-                  {id === "analytics" &&
-                    selectedSnap &&
-                    selectedSnap.active_users > 0 && (
-                      <span className="rounded-full bg-emerald-500/20 px-1.5 py-0.2 font-mono text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
-                        {selectedSnap.active_users}
-                      </span>
-                    )}
-                </button>
-              );
-            })}
-          </div>
-
-          <div className="flex items-center gap-2.5">
+            <div className="flex shrink-0 items-center gap-1.5">
             {/* Global Watchlist Alert Bell */}
             <div ref={alertMenuRef} className="relative">
               <button
@@ -1675,10 +1624,10 @@ export function App() {
               type="button"
               onClick={() => setCommandPaletteOpen(true)}
               title="Command Palette (Ctrl+K / Cmd+K)"
-              className="inline-flex items-center gap-1.5 rounded-lg border border-line-strong bg-surface-alt px-2 py-1.5 text-[11px] font-medium text-ink-muted transition hover:text-ink"
+              className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-line-strong bg-surface-alt px-2.5 py-1.5 text-[11px] font-medium text-ink-muted transition hover:text-ink"
             >
               <Command className="h-3.5 w-3.5" />
-              <span className="hidden xl:inline font-mono">Ctrl+K</span>
+              <span className="hidden font-mono sm:inline">Ctrl+K</span>
             </button>
 
             {updateInfo?.update_available && (
@@ -1686,7 +1635,7 @@ export function App() {
                 type="button"
                 onClick={() => setUpdateModalOpen(true)}
                 title={`Update available: v${updateInfo.latest_version}`}
-                className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-2 py-1.5 text-[11px] font-semibold text-emerald-700 transition hover:bg-emerald-500/25 dark:text-emerald-300"
+                className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-1.5 text-[11px] font-semibold text-emerald-700 transition hover:bg-emerald-500/25 dark:text-emerald-300"
               >
                 <Download className="h-3.5 w-3.5" />
                 <span>v{updateInfo.latest_version}</span>
@@ -1697,10 +1646,10 @@ export function App() {
               type="button"
               onClick={() => setWebhooksModalOpen(true)}
               title="Configure Webhook Alert Destinations (Slack, Discord, Teams, ntfy)"
-              className="inline-flex items-center gap-1 rounded-lg border border-line-strong bg-surface-alt px-2 py-1.5 text-[11px] font-medium text-ink-muted transition hover:text-ink"
+              className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-line-strong bg-surface-alt px-2.5 py-1.5 text-[11px] font-medium text-ink-muted transition hover:text-ink"
             >
               <Webhook className="h-3.5 w-3.5" />
-              <span className="hidden xl:inline">Webhooks</span>
+              <span className="hidden md:inline">Webhooks</span>
             </button>
 
             <button
@@ -1727,18 +1676,18 @@ export function App() {
                   ? "Minimize to tray on close (enabled)"
                   : "Enable minimize to tray on close"
               }
-              className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1.5 text-[11px] font-medium transition ${
+              className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border px-2.5 py-1.5 text-[11px] font-medium transition ${
                 minimizeToTray
                   ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
                   : "border-line-strong bg-surface-alt text-ink-muted hover:text-ink"
               }`}
             >
               <Minimize2 className="h-3.5 w-3.5" />
-              <span className="hidden xl:inline">Tray</span>
+              <span className="hidden md:inline">Tray</span>
             </button>
 
             <div
-              className="inline-flex items-center rounded-lg border border-line bg-surface-alt p-0.5"
+              className="inline-flex shrink-0 items-center rounded-lg border border-line bg-surface-alt p-0.5"
               role="group"
               aria-label="Theme"
             >
@@ -1750,30 +1699,89 @@ export function App() {
                     type="button"
                     onClick={() => setPreference(id)}
                     title={`Theme: ${label}`}
-                    className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium transition ${
+                    className={`inline-flex items-center gap-1 whitespace-nowrap rounded-md px-2 py-1 text-[11px] font-medium transition ${
                       active
                         ? "bg-surface text-ink shadow-sm ring-1 ring-line"
                         : "text-ink-muted hover:text-ink"
                     }`}
                   >
                     <Icon className="h-3 w-3" />
-                    <span className="hidden sm:inline">{label}</span>
+                    <span className="hidden lg:inline">{label}</span>
                   </button>
                 );
               })}
             </div>
 
             {report && workspace === "inspector" && (
-              <ExportMenu
-                report={report}
-                selectedResolverId={selectedResolverId}
-                seoReport={activeSubResults.seo}
-                perfReport={activeSubResults.perf}
-                onOpenClientReport={() => setClientReportOpen(true)}
-                onNotify={notify}
-              />
+              <div className="shrink-0">
+                <ExportMenu
+                  report={report}
+                  selectedResolverId={selectedResolverId}
+                  seoReport={activeSubResults.seo}
+                  perfReport={activeSubResults.perf}
+                  onOpenClientReport={() => setClientReportOpen(true)}
+                  onNotify={notify}
+                />
+              </div>
             )}
+            </div>
           </div>
+
+          {/* Row 2: Workspace Navigation Bar */}
+          <nav className="flex items-center overflow-x-auto px-5 py-1.5">
+            <div
+              className="inline-flex items-center gap-1"
+              role="tablist"
+              aria-label="Workspace mode"
+            >
+              {(
+                [
+                  ["home", "Home", LayoutDashboard],
+                  ["inspector", "Domain Inspector", Globe2],
+                  ["ip-scan", "IP Deep Scan", Radar],
+                  ["watchlist", "Watchlist", Bookmark],
+                  ["bulk", "Bulk Checker", ListChecks],
+                  ["monitor", "Live Monitor", Radio],
+                  ["analytics", "Analytics", BarChart3],
+                  ["utilities", "Utilities", Wrench],
+                ] as const
+              ).map(([id, label, Icon]) => {
+                const active = workspace === id;
+                const selectedSnap = selectedAnalyticsDomain
+                  ? analyticsSnapshots[selectedAnalyticsDomain]
+                  : undefined;
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    onClick={() => setWorkspace(id)}
+                    className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md px-2.5 py-1 text-xs font-medium transition ${
+                      active
+                        ? "bg-sky-500/15 text-sky-700 ring-1 ring-sky-500/30 dark:text-sky-300"
+                        : "text-ink-muted hover:bg-surface-alt hover:text-ink"
+                    }`}
+                  >
+                    <Icon className="h-3.5 w-3.5 shrink-0 text-sky-600 dark:text-sky-400" />
+                    <span>{label}</span>
+                    {id === "watchlist" && watchlistAlertsCount > 0 && (
+                      <span className="rounded-full bg-amber-500/20 px-1.5 py-0.2 font-mono text-[10px] font-bold text-amber-700 dark:text-amber-300">
+                        {watchlistAlertsCount}
+                      </span>
+                    )}
+                    {id === "analytics" &&
+                      selectedSnap &&
+                      selectedSnap.active_users > 0 && (
+                        <span className="rounded-full bg-emerald-500/20 px-1.5 py-0.2 font-mono text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
+                          {selectedSnap.active_users}
+                        </span>
+                      )}
+                  </button>
+                );
+              })}
+            </div>
+          </nav>
         </header>
 
         <main className="flex-1 overflow-y-auto p-6">
