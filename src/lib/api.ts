@@ -251,6 +251,16 @@ export async function checkAppUpdate(): Promise<AppUpdateInfo> {
   return invoke<AppUpdateInfo>("check_app_update");
 }
 
+export async function openExternalUrl(url: string): Promise<void> {
+  const trimmed = url.trim();
+  if (!/^https?:\/\//i.test(trimmed)) return;
+  if (isTauriRuntime()) {
+    await invoke<void>("open_external_url", { url: trimmed });
+    return;
+  }
+  window.open(trimmed, "_blank", "noopener,noreferrer");
+}
+
 export async function saveExport(
   defaultFilename: string,
   extension: string,

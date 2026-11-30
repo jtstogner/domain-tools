@@ -524,3 +524,8 @@ pub async fn check_app_update(
 ) -> Result<crate::updater::AppUpdateInfo, String> {
     crate::updater::check_github_release(&state.http).await
 }
+
+#[tauri::command]
+pub async fn open_external_url(url: String) -> Result<(), String> {
+    crate::updater::open_external_url_in_browser(&url)
+}

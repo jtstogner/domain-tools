@@ -1,9 +1,68 @@
 use chrono::Utc;
 use serde::Serialize;
+use std::process::Command;
 
 const RELEASES_LATEST_URL: &str =
     "https://api.github.com/repos/jtstogner/domain-tools/releases/latest";
 const RELEASES_PAGE_URL: &str = "https://github.com/jtstogner/domain-tools/releases";
+
+pub fn validate_external_url(raw: &str) -> Result<String, String> {
+    let clean = raw.trim();
+    if clean.is_empty() {
+        return Err("External URL cannot be empty".to_string());
+    }
+    if clean.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        return Err("Invalid characters in external URL".to_string());
+    }
+    let lower = clean.to_lowercase();
+    if !(lower.starts_with("https://") || lower.starts_with("http://")) {
+        return Err("Only http:// and https:// URLs can be opened externally".to_string());
+    }
+    Ok(clean.to_string())
+}
+
+pub fn open_external_url_in_browser(raw: &str) -> Result<(), String> {
+    let url = validate_external_url(raw)?;
+
+    #[cfg(target_os = "linux")]
+    {
+        if Command::new("xdg-open").arg(&url).spawn().is_ok() {
+            return Ok(());
+        }
+        Command::new("gio")
+            .args(["open", &url])
+            .spawn()
+            .map_err(|e| format!("Failed to open browser (xdg-open/gio): {e}"))?;
+        return Ok(());
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        Command::new("open")
+            .arg(&url)
+            .spawn()
+            .map_err(|e| format!("Failed to open browser: {e}"))?;
+        return Ok(());
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x08000000;
+        Command::new("rundll32")
+            .args(["url.dll,FileProtocolHandler", &url])
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn()
+            .map_err(|e| format!("Failed to open browser: {e}"))?;
+        return Ok(());
+    }
+
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
+    {
+        let _ = url;
+        Err("Opening external URLs is not supported on this OS".to_string())
+    }
+}
 
 #[derive(Debug, Clone, Serialize)]
 pub struct AppUpdateInfo {
@@ -208,5 +267,18 @@ mod tests {
             pick_platform_asset(&assets, "windows").as_deref(),
             Some("https://example.com/app.exe")
         );
+    }
+
+    #[test]
+    fn test_validate_external_url() {
+        assert_eq!(
+            validate_external_url("  https://github.com/jtstogner/domain-tools/releases  ").unwrap(),
+            "https://github.com/jtstogner/domain-tools/releases"
+        );
+        assert!(validate_external_url("http://example.com/path?a=1&b=2").is_ok());
+        assert!(validate_external_url("file:///etc/passwd").is_err());
+        assert!(validate_external_url("javascript:alert(1)").is_err());
+        assert!(validate_external_url("https://example.com/bad url").is_err());
+        assert!(validate_external_url("").is_err());
     }
 }

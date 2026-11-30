@@ -7,6 +7,8 @@ import {
   Sparkles,
   X,
 } from "lucide-react";
+import { useState } from "react";
+import { openExternalUrl } from "../lib/api";
 import type { AppUpdateInfo } from "../types/dns";
 
 interface UpdateModalProps {
@@ -24,6 +26,16 @@ export function UpdateModal({
   onCheckAgain,
   onClose,
 }: UpdateModalProps) {
+  const [openError, setOpenError] = useState<string | null>(null);
+
+  const handleOpenUrl = async (url: string) => {
+    setOpenError(null);
+    try {
+      await openExternalUrl(url);
+    } catch (err) {
+      setOpenError(`Unable to open browser: ${String(err)}`);
+    }
+  };
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs">
       <div className="flex max-h-[85vh] w-full max-w-lg flex-col overflow-hidden rounded-xl border border-line bg-surface shadow-2xl">
@@ -52,9 +64,9 @@ export function UpdateModal({
             </div>
           )}
 
-          {error && (
+          {(error || openError) && (
             <div className="rounded-lg border border-rose-500/40 bg-rose-500/10 p-3 text-rose-700 dark:text-rose-300">
-              {error}
+              {openError || error}
             </div>
           )}
 
@@ -135,26 +147,24 @@ export function UpdateModal({
 
           <div className="flex items-center gap-2">
             {info && (
-              <a
-                href={info.release_url}
-                target="_blank"
-                rel="noreferrer"
+              <button
+                type="button"
+                onClick={() => void handleOpenUrl(info.release_url)}
                 className="inline-flex items-center gap-1 rounded-lg border border-line bg-surface px-3 py-1.5 text-xs font-medium text-ink-secondary hover:text-ink"
               >
                 Release Page
                 <ExternalLink className="h-3 w-3" />
-              </a>
+              </button>
             )}
             {info?.download_url && (
-              <a
-                href={info.download_url}
-                target="_blank"
-                rel="noreferrer"
+              <button
+                type="button"
+                onClick={() => void handleOpenUrl(info.download_url!)}
                 className="inline-flex items-center gap-1.5 rounded-lg bg-sky-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-sky-500"
               >
                 <Download className="h-3.5 w-3.5" />
                 Download Installer
-              </a>
+              </button>
             )}
           </div>
         </div>

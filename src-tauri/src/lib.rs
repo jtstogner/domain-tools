@@ -137,7 +137,8 @@ pub fn run() {
             commands::webhooks_dispatch,
             commands::run_performance_audit,
             commands::get_performance_history,
-            commands::check_app_update
+            commands::check_app_update,
+            commands::open_external_url
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
