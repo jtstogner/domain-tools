@@ -1,13 +1,19 @@
 import { invoke } from "@tauri-apps/api/core";
-import { save } from "@tauri-apps/plugin-dialog";
+import { open, save } from "@tauri-apps/plugin-dialog";
 import type {
   AppUpdateInfo,
+  AuditSnapshotInput,
+  AuditSnapshotRecord,
   BulkDomainResult,
   CtHistoryReport,
+  DmarcArchiveInput,
+  DmarcArchiveRecord,
   DnsOnlyResult,
   DnsQueryReport,
   DnsTraceReport,
+  EmailDeliverabilityAudit,
   IpDeepScanReport,
+  LinkCrawlReport,
   MonitorProbeRequest,
   MonitorProbeResult,
   PemDecodeReport,
@@ -19,6 +25,7 @@ import type {
   RobotsFetchResult,
   SecurityReport,
   SeoAuditReport,
+  SiteComplianceReport,
   SmtpDeliverabilityReport,
   StandaloneDnsblReport,
   TldAvailabilityReport,
@@ -259,6 +266,101 @@ export async function openExternalUrl(url: string): Promise<void> {
     return;
   }
   window.open(trimmed, "_blank", "noopener,noreferrer");
+}
+
+export async function crawlSiteLinks(
+  target: string,
+  maxLinks = 35
+): Promise<LinkCrawlReport> {
+  return invoke<LinkCrawlReport>("crawl_site_links", { target, maxLinks });
+}
+
+export async function runSiteComplianceAudit(
+  target: string,
+  computeSriHashes = true
+): Promise<SiteComplianceReport> {
+  return invoke<SiteComplianceReport>("run_site_compliance_audit", {
+    target,
+    computeSriHashes,
+  });
+}
+
+export async function runEmailDeliverabilityAudit(
+  domain: string,
+  spfIps: string[] = []
+): Promise<EmailDeliverabilityAudit> {
+  return invoke<EmailDeliverabilityAudit>("run_email_deliverability_audit", {
+    domain,
+    spfIps,
+  });
+}
+
+export async function auditSaveSnapshot(
+  input: AuditSnapshotInput
+): Promise<AuditSnapshotRecord> {
+  return invoke<AuditSnapshotRecord>("audit_save_snapshot", { input });
+}
+
+export async function auditListSnapshots(
+  domain: string,
+  limit = 40
+): Promise<AuditSnapshotRecord[]> {
+  return invoke<AuditSnapshotRecord[]>("audit_list_snapshots", {
+    domain,
+    limit,
+  });
+}
+
+export async function auditDeleteSnapshot(id: number): Promise<void> {
+  return invoke<void>("audit_delete_snapshot", { id });
+}
+
+export async function dmarcSaveReport(
+  input: DmarcArchiveInput
+): Promise<DmarcArchiveRecord> {
+  return invoke<DmarcArchiveRecord>("dmarc_save_report", { input });
+}
+
+export async function dmarcListReports(
+  domain?: string,
+  limit = 100
+): Promise<DmarcArchiveRecord[]> {
+  return invoke<DmarcArchiveRecord[]>("dmarc_list_reports", {
+    domain: domain?.trim() || null,
+    limit,
+  });
+}
+
+export async function dmarcDeleteReport(id: number): Promise<void> {
+  return invoke<void>("dmarc_delete_report", { id });
+}
+
+export async function backupExportEncrypted(
+  frontendJson: string,
+  password: string
+): Promise<string> {
+  return invoke<string>("backup_export_encrypted", { frontendJson, password });
+}
+
+export async function backupImportEncrypted(
+  encryptedJson: string,
+  password: string
+): Promise<{ sqlite_restored: number; frontend: Record<string, unknown> }> {
+  return invoke("backup_import_encrypted", { encryptedJson, password });
+}
+
+export async function writeArchiveReport(
+  dirPath: string,
+  filename: string,
+  content: string
+): Promise<string> {
+  return invoke<string>("write_archive_report", { dirPath, filename, content });
+}
+
+export async function pickArchiveDirectory(): Promise<string | null> {
+  if (!isTauriRuntime()) return null;
+  const res = await open({ directory: true, multiple: false });
+  return typeof res === "string" ? res : null;
 }
 
 export async function saveExport(

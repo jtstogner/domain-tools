@@ -27,7 +27,9 @@ import type {
   HealthCheckItem,
   PerformanceAuditReport,
   SeoAuditReport,
+  SiteComplianceReport,
 } from "../types/dns";
+import { AuditHistorySection } from "./AuditHistorySection";
 
 const SEVERITY_ORDER: Record<string, number> = {
   critical: 0,
@@ -199,6 +201,7 @@ interface DomainHealthPanelProps {
   report: DnsQueryReport;
   seoReport?: SeoAuditReport | null;
   perfReport?: PerformanceAuditReport | null;
+  complianceReport?: SiteComplianceReport | null;
   onNotify: (msg: string) => void;
 }
 
@@ -207,6 +210,7 @@ export function DomainHealthPanel({
   report,
   seoReport,
   perfReport,
+  complianceReport,
   onNotify,
 }: DomainHealthPanelProps) {
   const [checkFilter, setCheckFilter] = useState<"all" | "fix" | "pass">("all");
@@ -700,6 +704,14 @@ export function DomainHealthPanel({
           })}
         </div>
       </div>
+
+      <AuditHistorySection
+        report={report}
+        seoReport={seoReport}
+        perfReport={perfReport}
+        complianceReport={complianceReport}
+        onNotify={onNotify}
+      />
     </div>
   );
 }

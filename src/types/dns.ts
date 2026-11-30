@@ -1220,3 +1220,190 @@ export interface AppUpdateInfo {
   notes: string;
   checked_at: string;
 }
+
+export interface CrawledLinkItem {
+  url: string;
+  source_type: "link" | "asset" | string;
+  internal: boolean;
+  status_code: number | null;
+  final_url: string | null;
+  redirect_hops: number;
+  latency_ms: number;
+  state: "ok" | "redirect" | "broken" | "mixed_content" | string;
+  error: string | null;
+}
+
+export interface LinkCrawlReport {
+  domain: string;
+  start_url: string;
+  total_checked: number;
+  ok_count: number;
+  redirect_count: number;
+  broken_count: number;
+  mixed_content_count: number;
+  internal_count: number;
+  external_count: number;
+  score: number;
+  grade: string;
+  links: CrawledLinkItem[];
+  findings: PerfFinding[];
+  error: string | null;
+}
+
+export interface ComplianceFinding {
+  id: string;
+  severity: "pass" | "info" | "warn" | "fail" | string;
+  title: string;
+  detail: string;
+  snippet: string | null;
+}
+
+export interface AccessibilityAudit {
+  score: number;
+  grade: string;
+  html_lang: string | null;
+  has_main_landmark: boolean;
+  has_skip_link: boolean;
+  h1_count: number;
+  heading_skips: string[];
+  images_total: number;
+  images_missing_alt: number;
+  inputs_total: number;
+  inputs_missing_label: number;
+  empty_links_or_buttons: number;
+  duplicate_id_count: number;
+  zoom_disabled: boolean;
+  findings: ComplianceFinding[];
+}
+
+export interface DetectedTracker {
+  name: string;
+  category: string;
+  domain: string;
+  url_sample: string;
+}
+
+export interface PrivacyAudit {
+  score: number;
+  grade: string;
+  trackers: DetectedTracker[];
+  third_party_domains: string[];
+  cmp_detected: string | null;
+  has_privacy_link: boolean;
+  has_terms_link: boolean;
+  pre_consent_cookie_count: number;
+  referrer_policy: string | null;
+  permissions_policy: string | null;
+  findings: ComplianceFinding[];
+}
+
+export interface SriResourceItem {
+  url: string;
+  kind: "script" | "stylesheet" | string;
+  third_party: boolean;
+  has_integrity: boolean;
+  has_crossorigin: boolean;
+  computed_sha384: string | null;
+  suggested_tag: string | null;
+  outdated_library: string | null;
+}
+
+export interface SriAudit {
+  score: number;
+  grade: string;
+  external_count: number;
+  missing_sri_count: number;
+  outdated_count: number;
+  resources: SriResourceItem[];
+  findings: ComplianceFinding[];
+}
+
+export interface CspAudit {
+  score: number;
+  grade: string;
+  raw_header: string | null;
+  report_only_header: string | null;
+  has_unsafe_inline: boolean;
+  has_unsafe_eval: boolean;
+  has_wildcard: boolean;
+  suggested_csp: string;
+  observed_origins: string[];
+  findings: ComplianceFinding[];
+}
+
+export interface SiteComplianceReport {
+  domain: string;
+  final_url: string;
+  status_code: number | null;
+  fetched_at: string;
+  accessibility: AccessibilityAudit;
+  privacy: PrivacyAudit;
+  sri: SriAudit;
+  csp: CspAudit;
+  overall_score: number;
+  overall_grade: string;
+  error: string | null;
+}
+
+export interface BimiSvgValidation {
+  record_found: boolean;
+  logo_url: string | null;
+  vmc_url: string | null;
+  svg_reachable: boolean;
+  svg_bytes: number | null;
+  tiny_ps_valid: boolean;
+  vmc_reachable: boolean | null;
+  issues: string[];
+  summary: string;
+}
+
+export interface SpfIpReputationItem {
+  ip: string;
+  listed_zones: string[];
+  clean: boolean;
+}
+
+export interface EmailDeliverabilityAudit {
+  domain: string;
+  bimi: BimiSvgValidation;
+  spf_ips_checked: SpfIpReputationItem[];
+  listed_ip_count: number;
+  summary: string;
+}
+
+export interface AuditSnapshotInput {
+  domain: string;
+  health_score: number;
+  health_grade: string;
+  open_ports_count: number;
+  social_score: number | null;
+  seo_score: number | null;
+  perf_score: number | null;
+  a11y_score: number | null;
+  privacy_score: number | null;
+  category_scores_json: string;
+  summary_json: string;
+}
+
+export interface AuditSnapshotRecord extends AuditSnapshotInput {
+  id: number;
+  captured_at: string;
+}
+
+export interface DmarcArchiveInput {
+  domain: string;
+  org_name: string;
+  report_id: string;
+  date_begin: number;
+  date_end: number;
+  total_messages: number;
+  pass_count: number;
+  fail_count: number;
+  dkim_pass_count: number;
+  spf_pass_count: number;
+}
+
+export interface DmarcArchiveRecord extends DmarcArchiveInput {
+  id: number;
+  saved_at: string;
+}

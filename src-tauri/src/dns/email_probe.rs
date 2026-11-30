@@ -15,7 +15,7 @@ use crate::models::{SmtpDeliverabilityReport, SmtpMxProbe};
 
 const SMTP_TCP_TIMEOUT: Duration = Duration::from_millis(3500);
 const SMTP_IO_TIMEOUT: Duration = Duration::from_millis(3000);
-const MAX_MX_PROBES: usize = 4;
+const MAX_MX_PROBES: usize = 6;
 
 async fn read_smtp_reply(reader: &mut BufReader<&mut TcpStream>) -> Result<(u16, Vec<String>), String> {
     let mut lines = Vec::new();

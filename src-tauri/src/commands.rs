@@ -10,12 +10,14 @@ use crate::analytics::models::{
 use crate::analytics::{ga4, gsc, AnalyticsState};
 use crate::dns;
 use crate::models::{
-    BulkDomainResult, CtHistoryReport, DnsOnlyResult, DnsQueryReport, DnsTraceReport,
-    IpDeepScanReport, MonitorProbeRequest, MonitorProbeResult, PemDecodeReport, PortScanReport,
+    AuditSnapshotInput, AuditSnapshotRecord, BulkDomainResult, CtHistoryReport,
+    DmarcArchiveInput, DmarcArchiveRecord, DnsOnlyResult, DnsQueryReport, DnsTraceReport,
+    EmailDeliverabilityAudit, IpDeepScanReport, LinkCrawlReport, MonitorProbeRequest,
+    MonitorProbeResult, PemDecodeReport, PerfHistoryPoint, PerformanceAuditReport, PortScanReport,
     QueryRequest, RedirectReport, RobotsFetchResult, SecurityReport, SeoAuditReport,
-    SmtpDeliverabilityReport, StandaloneDnsblReport, TldAvailabilityReport, TlsReport,
-    TracerouteReport, TyposquatReport, UptimeHistoryReport, WebhookDispatchResult, WebhookEndpoint,
-    WebhookEndpointInput, PerfHistoryPoint, PerformanceAuditReport,
+    SiteComplianceReport, SmtpDeliverabilityReport, StandaloneDnsblReport, TldAvailabilityReport,
+    TlsReport, TracerouteReport, TyposquatReport, UptimeHistoryReport, WebhookDispatchResult,
+    WebhookEndpoint, WebhookEndpointInput,
 };
 
 #[tauri::command]
@@ -528,4 +530,126 @@ pub async fn check_app_update(
 #[tauri::command]
 pub async fn open_external_url(url: String) -> Result<(), String> {
     crate::updater::open_external_url_in_browser(&url)
+}
+
+#[tauri::command]
+pub async fn crawl_site_links(
+    target: String,
+    max_links: Option<usize>,
+) -> Result<LinkCrawlReport, String> {
+    Ok(dns::crawler::crawl_site_links(&target, max_links.unwrap_or(35)).await)
+}
+
+#[tauri::command]
+pub async fn run_site_compliance_audit(
+    target: String,
+    compute_sri_hashes: Option<bool>,
+) -> Result<SiteComplianceReport, String> {
+    Ok(dns::compliance::run_site_compliance_audit(&target, compute_sri_hashes.unwrap_or(true)).await)
+}
+
+#[tauri::command]
+pub async fn run_email_deliverability_audit(
+    domain: String,
+    spf_ips: Option<Vec<String>>,
+) -> Result<EmailDeliverabilityAudit, String> {
+    dns::deliverability::run_email_deliverability_audit(&domain, &spf_ips.unwrap_or_default()).await
+}
+
+#[tauri::command]
+pub async fn audit_save_snapshot(
+    state: State<'_, AnalyticsState>,
+    input: AuditSnapshotInput,
+) -> Result<AuditSnapshotRecord, String> {
+    state.db.save_audit_snapshot(input)
+}
+
+#[tauri::command]
+pub async fn audit_list_snapshots(
+    state: State<'_, AnalyticsState>,
+    domain: String,
+    limit: Option<u32>,
+) -> Result<Vec<AuditSnapshotRecord>, String> {
+    state.db.list_audit_snapshots(&domain, limit.unwrap_or(40))
+}
+
+#[tauri::command]
+pub async fn audit_delete_snapshot(
+    state: State<'_, AnalyticsState>,
+    id: i64,
+) -> Result<(), String> {
+    state.db.delete_audit_snapshot(id)
+}
+
+#[tauri::command]
+pub async fn dmarc_save_report(
+    state: State<'_, AnalyticsState>,
+    input: DmarcArchiveInput,
+) -> Result<DmarcArchiveRecord, String> {
+    state.db.save_dmarc_report(input)
+}
+
+#[tauri::command]
+pub async fn dmarc_list_reports(
+    state: State<'_, AnalyticsState>,
+    domain: Option<String>,
+    limit: Option<u32>,
+) -> Result<Vec<DmarcArchiveRecord>, String> {
+    state.db.list_dmarc_reports(domain.as_deref(), limit.unwrap_or(100))
+}
+
+#[tauri::command]
+pub async fn dmarc_delete_report(
+    state: State<'_, AnalyticsState>,
+    id: i64,
+) -> Result<(), String> {
+    state.db.delete_dmarc_report(id)
+}
+
+#[tauri::command]
+pub async fn backup_export_encrypted(
+    state: State<'_, AnalyticsState>,
+    frontend_json: String,
+    password: String,
+) -> Result<String, String> {
+    let sqlite_data = state.db.export_backup_tables()?;
+    let frontend_val: serde_json::Value =
+        serde_json::from_str(&frontend_json).unwrap_or_else(|_| serde_json::json!({}));
+    let bundle = serde_json::json!({
+        "version": env!("CARGO_PKG_VERSION"),
+        "exported_at": chrono::Utc::now().to_rfc3339(),
+        "frontend": frontend_val,
+        "sqlite": sqlite_data,
+    });
+    let serialized = serde_json::to_string(&bundle)
+        .map_err(|e| format!("Failed serializing backup bundle: {e}"))?;
+    crate::backup::encrypt_backup_payload(&serialized, &password)
+}
+
+#[tauri::command]
+pub async fn backup_import_encrypted(
+    state: State<'_, AnalyticsState>,
+    encrypted_json: String,
+    password: String,
+) -> Result<serde_json::Value, String> {
+    let plaintext = crate::backup::decrypt_backup_payload(&encrypted_json, &password)?;
+    let bundle: serde_json::Value = serde_json::from_str(&plaintext)
+        .map_err(|e| format!("Corrupted backup bundle JSON: {e}"))?;
+    let mut sqlite_restored = 0usize;
+    if let Some(sqlite_part) = bundle.get("sqlite") {
+        sqlite_restored = state.db.import_backup_tables(sqlite_part)?;
+    }
+    Ok(serde_json::json!({
+        "sqlite_restored": sqlite_restored,
+        "frontend": bundle.get("frontend").cloned().unwrap_or_else(|| serde_json::json!({})),
+    }))
+}
+
+#[tauri::command]
+pub async fn write_archive_report(
+    dir_path: String,
+    filename: String,
+    content: String,
+) -> Result<String, String> {
+    crate::backup::write_archive_report(&dir_path, &filename, &content)
 }

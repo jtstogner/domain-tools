@@ -1,4 +1,5 @@
 pub mod analytics;
+pub mod backup;
 mod commands;
 pub mod dns;
 pub mod models;
@@ -138,7 +139,19 @@ pub fn run() {
             commands::run_performance_audit,
             commands::get_performance_history,
             commands::check_app_update,
-            commands::open_external_url
+            commands::open_external_url,
+            commands::crawl_site_links,
+            commands::run_site_compliance_audit,
+            commands::run_email_deliverability_audit,
+            commands::audit_save_snapshot,
+            commands::audit_list_snapshots,
+            commands::audit_delete_snapshot,
+            commands::dmarc_save_report,
+            commands::dmarc_list_reports,
+            commands::dmarc_delete_report,
+            commands::backup_export_encrypted,
+            commands::backup_import_encrypted,
+            commands::write_archive_report
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

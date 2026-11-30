@@ -938,6 +938,235 @@ pub struct PerformanceAuditReport {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CrawledLinkItem {
+    pub url: String,
+    /// "link" | "asset"
+    pub source_type: String,
+    pub internal: bool,
+    pub status_code: Option<u16>,
+    pub final_url: Option<String>,
+    pub redirect_hops: usize,
+    pub latency_ms: u64,
+    /// "ok" | "redirect" | "broken" | "mixed_content"
+    pub state: String,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LinkCrawlReport {
+    pub domain: String,
+    pub start_url: String,
+    pub total_checked: usize,
+    pub ok_count: usize,
+    pub redirect_count: usize,
+    pub broken_count: usize,
+    pub mixed_content_count: usize,
+    pub internal_count: usize,
+    pub external_count: usize,
+    pub score: u8,
+    pub grade: String,
+    pub links: Vec<CrawledLinkItem>,
+    pub findings: Vec<PerfFinding>,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ComplianceFinding {
+    pub id: String,
+    /// "pass" | "info" | "warn" | "fail"
+    pub severity: String,
+    pub title: String,
+    pub detail: String,
+    pub snippet: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AccessibilityAudit {
+    pub score: u8,
+    pub grade: String,
+    pub html_lang: Option<String>,
+    pub has_main_landmark: bool,
+    pub has_skip_link: bool,
+    pub h1_count: usize,
+    pub heading_skips: Vec<String>,
+    pub images_total: usize,
+    pub images_missing_alt: usize,
+    pub inputs_total: usize,
+    pub inputs_missing_label: usize,
+    pub empty_links_or_buttons: usize,
+    pub duplicate_id_count: usize,
+    pub zoom_disabled: bool,
+    pub findings: Vec<ComplianceFinding>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DetectedTracker {
+    pub name: String,
+    pub category: String,
+    pub domain: String,
+    pub url_sample: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PrivacyAudit {
+    pub score: u8,
+    pub grade: String,
+    pub trackers: Vec<DetectedTracker>,
+    pub third_party_domains: Vec<String>,
+    pub cmp_detected: Option<String>,
+    pub has_privacy_link: bool,
+    pub has_terms_link: bool,
+    pub pre_consent_cookie_count: usize,
+    pub referrer_policy: Option<String>,
+    pub permissions_policy: Option<String>,
+    pub findings: Vec<ComplianceFinding>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SriResourceItem {
+    pub url: String,
+    /// "script" | "stylesheet"
+    pub kind: String,
+    pub third_party: bool,
+    pub has_integrity: bool,
+    pub has_crossorigin: bool,
+    pub computed_sha384: Option<String>,
+    pub suggested_tag: Option<String>,
+    pub outdated_library: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SriAudit {
+    pub score: u8,
+    pub grade: String,
+    pub external_count: usize,
+    pub missing_sri_count: usize,
+    pub outdated_count: usize,
+    pub resources: Vec<SriResourceItem>,
+    pub findings: Vec<ComplianceFinding>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CspAudit {
+    pub score: u8,
+    pub grade: String,
+    pub raw_header: Option<String>,
+    pub report_only_header: Option<String>,
+    pub has_unsafe_inline: bool,
+    pub has_unsafe_eval: bool,
+    pub has_wildcard: bool,
+    pub suggested_csp: String,
+    pub observed_origins: Vec<String>,
+    pub findings: Vec<ComplianceFinding>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SiteComplianceReport {
+    pub domain: String,
+    pub final_url: String,
+    pub status_code: Option<u16>,
+    pub fetched_at: String,
+    pub accessibility: AccessibilityAudit,
+    pub privacy: PrivacyAudit,
+    pub sri: SriAudit,
+    pub csp: CspAudit,
+    pub overall_score: u8,
+    pub overall_grade: String,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BimiSvgValidation {
+    pub record_found: bool,
+    pub logo_url: Option<String>,
+    pub vmc_url: Option<String>,
+    pub svg_reachable: bool,
+    pub svg_bytes: Option<usize>,
+    pub tiny_ps_valid: bool,
+    pub vmc_reachable: Option<bool>,
+    pub issues: Vec<String>,
+    pub summary: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SpfIpReputationItem {
+    pub ip: String,
+    pub listed_zones: Vec<String>,
+    pub clean: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EmailDeliverabilityAudit {
+    pub domain: String,
+    pub bimi: BimiSvgValidation,
+    pub spf_ips_checked: Vec<SpfIpReputationItem>,
+    pub listed_ip_count: usize,
+    pub summary: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AuditSnapshotInput {
+    pub domain: String,
+    pub health_score: u8,
+    pub health_grade: String,
+    pub open_ports_count: usize,
+    pub social_score: Option<u8>,
+    pub seo_score: Option<u8>,
+    pub perf_score: Option<u8>,
+    pub a11y_score: Option<u8>,
+    pub privacy_score: Option<u8>,
+    pub category_scores_json: String,
+    pub summary_json: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AuditSnapshotRecord {
+    pub id: i64,
+    pub domain: String,
+    pub captured_at: String,
+    pub health_score: u8,
+    pub health_grade: String,
+    pub open_ports_count: usize,
+    pub social_score: Option<u8>,
+    pub seo_score: Option<u8>,
+    pub perf_score: Option<u8>,
+    pub a11y_score: Option<u8>,
+    pub privacy_score: Option<u8>,
+    pub category_scores_json: String,
+    pub summary_json: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DmarcArchiveInput {
+    pub domain: String,
+    pub org_name: String,
+    pub report_id: String,
+    pub date_begin: i64,
+    pub date_end: i64,
+    pub total_messages: i64,
+    pub pass_count: i64,
+    pub fail_count: i64,
+    pub dkim_pass_count: i64,
+    pub spf_pass_count: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DmarcArchiveRecord {
+    pub id: i64,
+    pub domain: String,
+    pub org_name: String,
+    pub report_id: String,
+    pub date_begin: i64,
+    pub date_end: i64,
+    pub total_messages: i64,
+    pub pass_count: i64,
+    pub fail_count: i64,
+    pub dkim_pass_count: i64,
+    pub spf_pass_count: i64,
+    pub saved_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct QueryProgressEvent {
     pub stage: String,
     pub label: String,

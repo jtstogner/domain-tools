@@ -1,5 +1,8 @@
 pub mod bulk;
+pub mod compliance;
+pub mod crawler;
 pub mod ct;
+pub mod deliverability;
 pub mod email_probe;
 pub mod health;
 pub mod ip_scan;

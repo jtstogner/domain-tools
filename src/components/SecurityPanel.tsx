@@ -14,8 +14,13 @@ import {
   XCircle,
 } from "lucide-react";
 import { useEffect, useState } from "react";
-import { copyToClipboard, probeSmtpDeliverability } from "../lib/api";
+import {
+  copyToClipboard,
+  probeSmtpDeliverability,
+  runEmailDeliverabilityAudit,
+} from "../lib/api";
 import type {
+  EmailDeliverabilityAudit,
   SecurityReport,
   SmtpDeliverabilityReport,
   SpfLookupNode,
@@ -99,6 +104,8 @@ interface SecurityPanelProps {
   recheckingDkim?: boolean;
   initialSmtpReport?: SmtpDeliverabilityReport | null;
   onSmtpResult?: (report: SmtpDeliverabilityReport) => void;
+  initialEmailAudit?: EmailDeliverabilityAudit | null;
+  onEmailAuditResult?: (audit: EmailDeliverabilityAudit) => void;
   onNotify: (msg: string) => void;
 }
 
@@ -112,6 +119,8 @@ export function SecurityPanel({
   recheckingDkim,
   initialSmtpReport,
   onSmtpResult,
+  initialEmailAudit,
+  onEmailAuditResult,
   onNotify,
 }: SecurityPanelProps) {
   const [localCopied, setLocalCopied] = useState<string | null>(null);
@@ -122,11 +131,21 @@ export function SecurityPanel({
     () => initialSmtpReport ?? null,
   );
   const [smtpError, setSmtpError] = useState<string | null>(null);
+  const [emailAuditLoading, setEmailAuditLoading] = useState(false);
+  const [emailAudit, setEmailAudit] = useState<EmailDeliverabilityAudit | null>(
+    () => initialEmailAudit ?? null,
+  );
+  const [emailAuditError, setEmailAuditError] = useState<string | null>(null);
 
   useEffect(() => {
     setSmtpReport(initialSmtpReport ?? null);
     setSmtpError(null);
   }, [domain, initialSmtpReport]);
+
+  useEffect(() => {
+    setEmailAudit(initialEmailAudit ?? null);
+    setEmailAuditError(null);
+  }, [domain, initialEmailAudit]);
 
   const dkimBusy = Boolean(recheckingDkim || loading);
 
@@ -148,6 +167,24 @@ export function SecurityPanel({
       setSmtpError(String(err));
     } finally {
       setSmtpLoading(false);
+    }
+  };
+
+  const handleRunEmailAudit = async () => {
+    setEmailAuditLoading(true);
+    setEmailAuditError(null);
+    try {
+      const res = await runEmailDeliverabilityAudit(
+        domain,
+        security.spf.flattened_ips ?? [],
+      );
+      setEmailAudit(res);
+      onEmailAuditResult?.(res);
+      onNotify(`Completed BIMI & SPF IP reputation check for ${domain}`);
+    } catch (err) {
+      setEmailAuditError(String(err));
+    } finally {
+      setEmailAuditLoading(false);
     }
   };
 
@@ -926,6 +963,171 @@ export function SecurityPanel({
                     )}
                   </div>
                 ))}
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* BIMI SVG Tiny-PS Validator & SPF Sending IP DNSBL Reputation */}
+      <div className="overflow-hidden rounded-xl border border-line bg-surface">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line bg-surface-alt px-4 py-3">
+          <div className="flex items-center gap-2">
+            <ShieldCheck className="h-4 w-4 text-sky-600 dark:text-sky-400" />
+            <div>
+              <h3 className="text-xs font-semibold text-ink">
+                BIMI SVG Tiny-PS Validator &amp; SPF Sending IP Reputation
+              </h3>
+              <p className="text-[11px] text-ink-muted">
+                Fetches and validates the BIMI SVG logo against RFC Tiny-PS rules, probes VMC reachability, and checks flattened SPF sending IPs across DNSBL blacklists
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            disabled={emailAuditLoading}
+            onClick={() => void handleRunEmailAudit()}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-sky-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-sky-500 disabled:opacity-50 dark:bg-sky-500 dark:text-slate-950"
+          >
+            {emailAuditLoading ? (
+              <RefreshCw className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <Play className="h-3.5 w-3.5" />
+            )}
+            {emailAuditLoading
+              ? "Auditing..."
+              : "Check BIMI SVG & SPF IP Reputation"}
+          </button>
+        </div>
+
+        <div className="p-4">
+          {emailAuditError && (
+            <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-800 dark:text-rose-200">
+              {emailAuditError}
+            </div>
+          )}
+
+          {!emailAudit && !emailAuditLoading && !emailAuditError && (
+            <div className="py-4 text-center text-xs text-ink-muted">
+              Click &quot;Check BIMI SVG &amp; SPF IP Reputation&quot; to inspect {domain}&apos;s BIMI logo markup and screen{" "}
+              {(security.spf.flattened_ips ?? []).length} flattened SPF IP(s) against RBL blacklists.
+            </div>
+          )}
+
+          {emailAudit && (
+            <div className="space-y-4">
+              <div className="rounded-lg border border-line bg-canvas p-3 text-xs text-ink-secondary">
+                {emailAudit.summary}
+              </div>
+
+              <div className="grid gap-4 lg:grid-cols-2">
+                {/* BIMI Tiny-PS card */}
+                <div className="rounded-xl border border-line bg-canvas p-3.5 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-ink">
+                      BIMI SVG &amp; VMC Inspection
+                    </span>
+                    <SecurityBadge
+                      status={
+                        emailAudit.bimi.tiny_ps_valid
+                          ? "pass"
+                          : emailAudit.bimi.record_found
+                            ? "warn"
+                            : "missing"
+                      }
+                    />
+                  </div>
+                  <p className="text-[11px] text-ink-muted">
+                    {emailAudit.bimi.summary}
+                  </p>
+
+                  <div className="grid grid-cols-2 gap-2 text-[11px]">
+                    <div className="rounded-lg border border-line bg-surface px-2.5 py-1.5">
+                      <span className="text-ink-muted">Tiny-PS Valid: </span>
+                      <span className="font-mono font-semibold text-ink">
+                        {emailAudit.bimi.tiny_ps_valid ? "Yes" : "No"}
+                      </span>
+                    </div>
+                    <div className="rounded-lg border border-line bg-surface px-2.5 py-1.5">
+                      <span className="text-ink-muted">SVG Size: </span>
+                      <span className="font-mono font-semibold text-ink">
+                        {emailAudit.bimi.svg_bytes !== null
+                          ? `${emailAudit.bimi.svg_bytes.toLocaleString()} B`
+                          : "—"}
+                      </span>
+                    </div>
+                    <div className="rounded-lg border border-line bg-surface px-2.5 py-1.5">
+                      <span className="text-ink-muted">SVG Reachable: </span>
+                      <span className="font-mono font-semibold text-ink">
+                        {emailAudit.bimi.svg_reachable ? "Yes" : "No"}
+                      </span>
+                    </div>
+                    <div className="rounded-lg border border-line bg-surface px-2.5 py-1.5">
+                      <span className="text-ink-muted">VMC Status: </span>
+                      <span className="font-mono font-semibold text-ink">
+                        {emailAudit.bimi.vmc_reachable === null
+                          ? "Not Set"
+                          : emailAudit.bimi.vmc_reachable
+                            ? "Reachable"
+                            : "Unreachable"}
+                      </span>
+                    </div>
+                  </div>
+
+                  {emailAudit.bimi.logo_url && (
+                    <div className="break-all rounded border border-line bg-surface px-2.5 py-1.5 font-mono text-[10px] text-ink-secondary">
+                      l={emailAudit.bimi.logo_url}
+                    </div>
+                  )}
+
+                  {emailAudit.bimi.issues.length > 0 && (
+                    <ul className="space-y-0.5 text-[11px] text-amber-700 dark:text-amber-300">
+                      {emailAudit.bimi.issues.map((iss, idx) => (
+                        <li key={idx}>• {iss}</li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+
+                {/* SPF IP DNSBL Reputation */}
+                <div className="rounded-xl border border-line bg-canvas p-3.5 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-ink">
+                      SPF Sending IP Reputation ({emailAudit.spf_ips_checked.length} IPv4 checked)
+                    </span>
+                    <SecurityBadge
+                      status={emailAudit.listed_ip_count === 0 ? "pass" : "fail"}
+                    />
+                  </div>
+
+                  {emailAudit.spf_ips_checked.length === 0 ? (
+                    <p className="text-[11px] text-ink-muted">
+                      No flattened IPv4 addresses available in this domain&apos;s SPF record to check.
+                    </p>
+                  ) : (
+                    <div className="max-h-56 space-y-1.5 overflow-y-auto pr-1">
+                      {emailAudit.spf_ips_checked.map((item) => (
+                        <div
+                          key={item.ip}
+                          className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-line bg-surface px-2.5 py-1.5 text-[11px]"
+                        >
+                          <span className="font-mono font-semibold text-ink">
+                            {item.ip}
+                          </span>
+                          {item.clean ? (
+                            <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 font-mono text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">
+                              Clean
+                            </span>
+                          ) : (
+                            <span className="rounded-full bg-rose-500/15 px-2 py-0.5 font-mono text-[10px] font-semibold text-rose-700 dark:text-rose-300">
+                              Listed: {item.listed_zones.join(", ")}
+                            </span>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
               </div>
             </div>
           )}

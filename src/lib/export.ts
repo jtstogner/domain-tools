@@ -1,9 +1,13 @@
 import type {
+  AuditSnapshotRecord,
+  BulkDomainResult,
   DnsQueryReport,
   HealthCheckItem,
   IpDeepScanReport,
+  LinkCrawlReport,
   PerformanceAuditReport,
   SeoAuditReport,
+  SiteComplianceReport,
 } from "../types/dns";
 import { detectDnsProvider } from "./dnsIacExport";
 
@@ -316,6 +320,8 @@ export function buildImprovementSuggestions(
   report: DnsQueryReport,
   seoReport?: SeoAuditReport | null,
   perfReport?: PerformanceAuditReport | null,
+  complianceReport?: SiteComplianceReport | null,
+  crawlReport?: LinkCrawlReport | null,
 ): ReportSuggestionItem[] {
   const items: ReportSuggestionItem[] = [];
 
@@ -561,6 +567,46 @@ export function buildImprovementSuggestions(
             "Review asset delivery in the Perf tab (enable Brotli/gzip compression, defer non-critical scripts, and specify image dimensions).",
           ],
         });
+      }
+    }
+  }
+
+  // 6. Accessibility, Privacy, SRI, CSP & Broken Link Spider Findings
+  if (crawlReport && !crawlReport.error) {
+    for (const cf of crawlReport.findings) {
+      if (cf.severity === "warn" || cf.severity === "fail") {
+        items.push({
+          severity: cf.severity === "fail" ? "high" : "medium",
+          category: "Links & Redirects",
+          title: cf.title,
+          detail: cf.detail,
+          steps: [
+            "Review broken/redirected URLs under Inspector -> Site Audit -> Broken Links.",
+          ],
+        });
+      }
+    }
+  }
+
+  if (complianceReport && !complianceReport.error) {
+    const groups: [string, typeof complianceReport.accessibility.findings][] = [
+      ["Accessibility", complianceReport.accessibility.findings],
+      ["Privacy & Consent", complianceReport.privacy.findings],
+      ["SRI & Supply Chain", complianceReport.sri.findings],
+      ["CSP", complianceReport.csp.findings],
+    ];
+    for (const [cat, list] of groups) {
+      for (const f of list) {
+        if (f.severity === "fail" || f.severity === "warn") {
+          items.push({
+            severity: f.severity === "fail" ? "high" : "medium",
+            category: cat,
+            title: f.title,
+            detail: f.detail,
+            steps: [`Inspect remediation details in Domain Inspector -> Site Audit (${cat}).`],
+            snippet: f.snippet,
+          });
+        }
       }
     }
   }
@@ -1103,6 +1149,8 @@ export function formatExecutiveClientHtml(
   branding: ClientReportBranding,
   seoReport?: SeoAuditReport | null,
   perfReport?: PerformanceAuditReport | null,
+  complianceReport?: SiteComplianceReport | null,
+  crawlReport?: LinkCrawlReport | null,
 ): string {
   const accent = /^#[0-9a-fA-F]{6}$/.test(branding.accentColor)
     ? branding.accentColor
@@ -1113,7 +1161,13 @@ export function formatExecutiveClientHtml(
   const social =
     seoReport && !seoReport.error ? computeSocialMediaScore(seoReport) : null;
   const provider = detectDnsProvider(report);
-  const suggestions = buildImprovementSuggestions(report, seoReport, perfReport);
+  const suggestions = buildImprovementSuggestions(
+    report,
+    seoReport,
+    perfReport,
+    complianceReport,
+    crawlReport,
+  );
 
   const gradeColor =
     h.overall_status === "healthy"
@@ -1453,6 +1507,31 @@ export function formatExecutiveClientHtml(
   }
 
   ${
+    complianceReport && !complianceReport.error
+      ? `<h2>Site Compliance: Accessibility, Privacy, SRI &amp; CSP (${escapeHtml(complianceReport.overall_grade)} · ${complianceReport.overall_score}/100)</h2>
+  <table>
+    <tbody>
+      <tr><th>Accessibility (WCAG 2.1 AA)</th><td><strong>${escapeHtml(complianceReport.accessibility.grade)} (${complianceReport.accessibility.score}/100)</strong> · Missing alt: ${complianceReport.accessibility.images_missing_alt}/${complianceReport.accessibility.images_total} · Unlabeled inputs: ${complianceReport.accessibility.inputs_missing_label} · Skip/Main landmark: ${complianceReport.accessibility.has_main_landmark ? "Yes" : "No"}</td></tr>
+      <tr><th>Privacy &amp; Trackers</th><td><strong>${escapeHtml(complianceReport.privacy.grade)} (${complianceReport.privacy.score}/100)</strong> · ${complianceReport.privacy.trackers.length} tracker(s) (${escapeHtml(complianceReport.privacy.trackers.map((t) => t.name).join(", ") || "None")}) · CMP: ${escapeHtml(complianceReport.privacy.cmp_detected ?? "Not detected")}</td></tr>
+      <tr><th>SRI &amp; Outdated Libraries</th><td><strong>${escapeHtml(complianceReport.sri.grade)} (${complianceReport.sri.score}/100)</strong> · ${complianceReport.sri.missing_sri_count} missing SRI of ${complianceReport.sri.external_count} third-party assets · Outdated libs: ${complianceReport.sri.outdated_count}</td></tr>
+      <tr><th>Content-Security-Policy</th><td><strong>${escapeHtml(complianceReport.csp.grade)} (${complianceReport.csp.score}/100)</strong> · ${complianceReport.csp.raw_header ? "Active CSP header" : "Missing enforcing CSP header"}</td></tr>
+    </tbody>
+  </table>`
+      : ""
+  }
+
+  ${
+    crawlReport && !crawlReport.error
+      ? `<h2>Link &amp; Redirect Spider (${escapeHtml(crawlReport.grade)} · ${crawlReport.score}/100)</h2>
+  <table>
+    <tbody>
+      <tr><th>Checked Links (${crawlReport.total_checked})</th><td>${crawlReport.ok_count} OK · ${crawlReport.redirect_count} Redirect(s) · ${crawlReport.broken_count} Broken · ${crawlReport.mixed_content_count} Mixed Content</td></tr>
+    </tbody>
+  </table>`
+      : ""
+  }
+
+  ${
     branding.includeRemediation
       ? `<h2>How to Improve — Prioritized Recommendations (${suggestions.length})</h2>
   ${
@@ -1488,6 +1567,152 @@ export function formatExecutiveClientHtml(
     <span>Generated for ${escapeHtml(report.domain)}</span>
     <span>${escapeHtml(branding.agencyName || "Domain Tools")}</span>
   </div>
+</div>
+</body>
+</html>`;
+}
+
+export function formatBeforeAfterProgressHtml(
+  domain: string,
+  before: AuditSnapshotRecord,
+  after: AuditSnapshotRecord,
+  branding: ClientReportBranding,
+): string {
+  const accent = /^#[0-9a-fA-F]{6}$/.test(branding.accentColor)
+    ? branding.accentColor
+    : "#0284c7";
+  const fmtDelta = (a: number | null, b: number | null) => {
+    if (a == null || b == null) return "—";
+    const diff = b - a;
+    return diff > 0 ? `+${diff} pts` : diff < 0 ? `${diff} pts` : "No change";
+  };
+
+  const rows: [string, number | null, number | null][] = [
+    ["Overall Domain Health", before.health_score, after.health_score],
+    ["Social Media Score", before.social_score, after.social_score],
+    ["SEO Score", before.seo_score, after.seo_score],
+    ["Performance Score", before.perf_score, after.perf_score],
+    ["Accessibility (WCAG)", before.a11y_score, after.a11y_score],
+    ["Privacy & Compliance", before.privacy_score, after.privacy_score],
+  ];
+
+  const healthDelta = after.health_score - before.health_score;
+  const deltaBadge =
+    healthDelta >= 0 ? `+${healthDelta} pts improvement` : `${healthDelta} pts change`;
+
+  return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>${escapeHtml(domain)} — Before vs. After Remediation Report</title>
+<style>
+  body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; color: #0f172a; margin: 0; padding: 32px; background: #fff; line-height: 1.5; font-size: 13px; }
+  .page { max-width: 860px; margin: 0 auto; border-top: 5px solid ${accent}; padding-top: 18px; }
+  h1 { margin: 0 0 6px; font-size: 22px; }
+  .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin: 18px 0; }
+  .card { border: 1px solid #e2e8f0; border-radius: 10px; padding: 14px; background: #f8fafc; }
+  .lbl { font-size: 10.5px; text-transform: uppercase; color: #64748b; }
+  .val { font-size: 22px; font-weight: 800; margin-top: 4px; }
+  table { width: 100%; border-collapse: collapse; margin-top: 16px; }
+  th, td { text-align: left; padding: 9px 12px; border-bottom: 1px solid #e2e8f0; }
+  th { background: #f1f5f9; font-size: 11px; text-transform: uppercase; color: #475569; }
+</style>
+</head>
+<body>
+<div class="page">
+  <div style="font-weight:700;color:${accent};font-size:13px;">${escapeHtml(branding.agencyName)}</div>
+  <h1>Before vs. After Progress Report: ${escapeHtml(domain)}</h1>
+  <div style="color:#64748b;font-size:12px;">Baseline: ${escapeHtml(new Date(before.captured_at).toLocaleString())} → Current: ${escapeHtml(new Date(after.captured_at).toLocaleString())}</div>
+  <div class="grid">
+    <div class="card"><div class="lbl">Baseline Grade</div><div class="val">${escapeHtml(before.health_grade)} · ${before.health_score}/100</div></div>
+    <div class="card"><div class="lbl">Current Grade</div><div class="val">${escapeHtml(after.health_grade)} · ${after.health_score}/100</div></div>
+    <div class="card"><div class="lbl">Net Progress</div><div class="val" style="color:${healthDelta >= 0 ? "#059669" : "#e11d48"}">${escapeHtml(deltaBadge)}</div></div>
+  </div>
+  <table>
+    <thead><tr><th>Metric</th><th>Before</th><th>After</th><th>Delta</th></tr></thead>
+    <tbody>
+      ${rows
+        .map(
+          ([label, bVal, aVal]) => `<tr>
+        <td><strong>${escapeHtml(label)}</strong></td>
+        <td>${bVal != null ? `${bVal}/100` : "—"}</td>
+        <td>${aVal != null ? `${aVal}/100` : "—"}</td>
+        <td><strong>${escapeHtml(fmtDelta(bVal, aVal))}</strong></td>
+      </tr>`,
+        )
+        .join("\n")}
+      <tr>
+        <td><strong>Open Ports</strong></td>
+        <td>${before.open_ports_count}</td>
+        <td>${after.open_ports_count}</td>
+        <td>${after.open_ports_count - before.open_ports_count === 0 ? "No change" : `${after.open_ports_count - before.open_ports_count} ports`}</td>
+      </tr>
+    </tbody>
+  </table>
+</div>
+</body>
+</html>`;
+}
+
+export function formatPortfolioExecutiveHtml(
+  portfolioName: string,
+  clientName: string,
+  results: BulkDomainResult[],
+  branding: ClientReportBranding,
+): string {
+  const accent = /^#[0-9a-fA-F]{6}$/.test(branding.accentColor)
+    ? branding.accentColor
+    : "#0284c7";
+  const healthy = results.filter((r) => r.status === "healthy").length;
+  const caution = results.filter((r) => r.status === "caution").length;
+  const issues = results.length - healthy - caution;
+
+  return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>${escapeHtml(portfolioName)} — Client Portfolio Rollup</title>
+<style>
+  body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; color: #0f172a; margin: 0; padding: 32px; background: #fff; font-size: 12px; line-height: 1.5; }
+  .page { max-width: 960px; margin: 0 auto; border-top: 5px solid ${accent}; padding-top: 18px; }
+  h1 { margin: 0 0 4px; font-size: 22px; }
+  .kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin: 16px 0 20px; }
+  .kpi { border: 1px solid #e2e8f0; border-radius: 8px; padding: 10px 12px; background: #f8fafc; }
+  .lbl { font-size: 10px; text-transform: uppercase; color: #64748b; }
+  .val { font-size: 20px; font-weight: 800; }
+  table { width: 100%; border-collapse: collapse; }
+  th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid #e2e8f0; }
+  th { background: #f1f5f9; font-size: 10.5px; text-transform: uppercase; color: #475569; }
+</style>
+</head>
+<body>
+<div class="page">
+  <div style="font-weight:700;color:${accent};">${escapeHtml(branding.agencyName)}</div>
+  <h1>Portfolio Rollup: ${escapeHtml(portfolioName)}</h1>
+  <div style="color:#64748b;">Client: ${escapeHtml(clientName || "—")} · Generated: ${escapeHtml(new Date().toLocaleString())}</div>
+  <div class="kpis">
+    <div class="kpi"><div class="lbl">Domains Audited</div><div class="val">${results.length}</div></div>
+    <div class="kpi"><div class="lbl">Healthy</div><div class="val" style="color:#059669">${healthy}</div></div>
+    <div class="kpi"><div class="lbl">Caution</div><div class="val" style="color:#d97706">${caution}</div></div>
+    <div class="kpi"><div class="lbl">Needs Attention</div><div class="val" style="color:#e11d48">${issues}</div></div>
+  </div>
+  <table>
+    <thead><tr><th>Domain</th><th>Status</th><th>HTTP</th><th>SSL Days Left</th><th>Domain Expiry</th><th>SPF / DMARC / DNSSEC</th></tr></thead>
+    <tbody>
+      ${results
+        .map(
+          (r) => `<tr>
+        <td><strong>${escapeHtml(r.domain)}</strong></td>
+        <td>${escapeHtml(r.status.toUpperCase())}</td>
+        <td>${r.http_status ?? "—"}</td>
+        <td>${r.ssl_days_remaining != null ? `${r.ssl_days_remaining}d` : r.ssl_valid ? "Valid" : "—"}</td>
+        <td>${r.domain_days_remaining != null ? `${r.domain_days_remaining}d` : escapeHtml(r.domain_expiry_date ?? "—")}</td>
+        <td>${escapeHtml(r.spf_status)} / ${escapeHtml(r.dmarc_status)} / ${escapeHtml(r.dnssec_status)}</td>
+      </tr>`,
+        )
+        .join("\n")}
+    </tbody>
+  </table>
 </div>
 </body>
 </html>`;

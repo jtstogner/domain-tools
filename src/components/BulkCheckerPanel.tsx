@@ -3,6 +3,7 @@ import {
   Bookmark,
   Download,
   ExternalLink,
+  GitCompareArrows,
   ListChecks,
   Loader2,
   Play,
@@ -13,6 +14,7 @@ import {
 import { type ChangeEvent, useEffect, useMemo, useRef, useState } from "react";
 import { runBulkCheck, saveExport } from "../lib/api";
 import type { BulkDomainResult, BulkProgressEvent } from "../types/dns";
+import { CompareDomainsPanel } from "./CompareDomainsPanel";
 
 interface BulkCheckerPanelProps {
   watchedDomains?: Set<string>;
@@ -73,6 +75,7 @@ export function BulkCheckerPanel({
   const [results, setResults] = useState<BulkDomainResult[]>([]);
   const [filterMode, setFilterMode] = useState<FilterMode>("all");
   const [search, setSearch] = useState("");
+  const [mode, setMode] = useState<"bulk" | "compare">("bulk");
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -219,7 +222,43 @@ export function BulkCheckerPanel({
 
   return (
     <div className="space-y-4">
-      <div className="rounded-xl border border-line bg-surface p-4 space-y-3">
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="inline-flex items-center gap-1 rounded-xl border border-line bg-surface p-1">
+          <button
+            type="button"
+            onClick={() => setMode("bulk")}
+            className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition ${
+              mode === "bulk"
+                ? "bg-sky-600 text-white dark:bg-sky-500 dark:text-slate-950"
+                : "text-ink-muted hover:text-ink"
+            }`}
+          >
+            <ListChecks className="h-3.5 w-3.5" />
+            Bulk Checker (up to 100)
+          </button>
+          <button
+            type="button"
+            onClick={() => setMode("compare")}
+            className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition ${
+              mode === "compare"
+                ? "bg-sky-600 text-white dark:bg-sky-500 dark:text-slate-950"
+                : "text-ink-muted hover:text-ink"
+            }`}
+          >
+            <GitCompareArrows className="h-3.5 w-3.5" />
+            Compare 2–4 Domains
+          </button>
+        </div>
+      </div>
+
+      {mode === "compare" ? (
+        <CompareDomainsPanel
+          onInspectDomain={onInspectDomain}
+          onNotify={onNotify}
+        />
+      ) : (
+        <>
+          <div className="rounded-xl border border-line bg-surface p-4 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <h2 className="flex items-center gap-2 text-sm font-semibold text-ink">
@@ -521,6 +560,8 @@ export function BulkCheckerPanel({
             </table>
           </div>
         </div>
+      )}
+        </>
       )}
     </div>
   );

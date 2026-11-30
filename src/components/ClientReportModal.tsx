@@ -18,14 +18,18 @@ import {
 } from "../lib/export";
 import type {
   DnsQueryReport,
+  LinkCrawlReport,
   PerformanceAuditReport,
   SeoAuditReport,
+  SiteComplianceReport,
 } from "../types/dns";
 
 interface ClientReportModalProps {
   report: DnsQueryReport;
   seoReport?: SeoAuditReport | null;
   perfReport?: PerformanceAuditReport | null;
+  complianceReport?: SiteComplianceReport | null;
+  crawlReport?: LinkCrawlReport | null;
   onSeoLoaded?: (seo: SeoAuditReport) => void;
   onClose: () => void;
   onNotify: (msg: string) => void;
@@ -35,6 +39,8 @@ export function ClientReportModal({
   report,
   seoReport,
   perfReport,
+  complianceReport,
+  crawlReport,
   onSeoLoaded,
   onClose,
   onNotify,
@@ -97,8 +103,16 @@ export function ClientReportModal({
   );
 
   const html = useMemo(
-    () => formatExecutiveClientHtml(report, branding, liveSeo, perfReport),
-    [report, branding, liveSeo, perfReport],
+    () =>
+      formatExecutiveClientHtml(
+        report,
+        branding,
+        liveSeo,
+        perfReport,
+        complianceReport,
+        crawlReport,
+      ),
+    [report, branding, liveSeo, perfReport, complianceReport, crawlReport],
   );
 
   const handleLogoUpload = (e: ChangeEvent<HTMLInputElement>) => {

@@ -6,6 +6,8 @@ import {
   BarChart3,
   Bell,
   Bookmark,
+  CalendarClock,
+  ClipboardCheck,
   Clock,
   Command,
   Database,
@@ -45,6 +47,7 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { BulkCheckerPanel } from "./components/BulkCheckerPanel";
 import { AnalyticsPanel } from "./components/AnalyticsPanel";
+import { BackupSchedulesModal } from "./components/BackupSchedulesModal";
 import { ClientReportModal } from "./components/ClientReportModal";
 import { CommandPalette } from "./components/CommandPalette";
 import { DnsDiffPanel } from "./components/DnsDiffPanel";
@@ -69,6 +72,7 @@ import { RecordsTable } from "./components/RecordsTable";
 import { RedirectsPanel } from "./components/RedirectsPanel";
 import { SecurityPanel } from "./components/SecurityPanel";
 import { SeoPanel } from "./components/SeoPanel";
+import { SiteAuditPanel } from "./components/SiteAuditPanel";
 import { SubdomainsPanel } from "./components/SubdomainsPanel";
 import { TlsPanel } from "./components/TlsPanel";
 import { TyposquatPanel } from "./components/TyposquatPanel";
@@ -80,6 +84,7 @@ import { WebsitePanel } from "./components/WebsitePanel";
 import { WhoisPanel } from "./components/WhoisPanel";
 import { ZoneExportPanel } from "./components/ZoneExportPanel";
 import {
+  auditSaveSnapshot,
   checkAppUpdate,
   queryDomain,
   recheckSecurity,
@@ -87,7 +92,19 @@ import {
   setMinimizeToTray,
   updateTrayTooltip,
   webhooksDispatch,
+  writeArchiveReport,
 } from "./lib/api";
+import {
+  computeSocialMediaScore,
+  formatAsAuditHtml,
+  formatAsAuditMarkdown,
+} from "./lib/export";
+import {
+  isScheduleDue,
+  loadSchedules,
+  saveSchedules,
+  type ScheduledAuditJob,
+} from "./lib/schedules";
 import {
   buildOptionsKey,
   type CachedSubResults,
@@ -182,6 +199,7 @@ type ActiveTab =
   | "website"
   | "seo"
   | "performance"
+  | "site-audit"
   | "analytics"
   | "diff"
   | "zone";
@@ -310,6 +328,10 @@ export function App() {
   const [ipScanNonce, setIpScanNonce] = useState(0);
   const [clientReportOpen, setClientReportOpen] = useState(false);
   const [webhooksModalOpen, setWebhooksModalOpen] = useState(false);
+  const [backupModalOpen, setBackupModalOpen] = useState(false);
+  const [schedules, setSchedules] = useState<ScheduledAuditJob[]>(loadSchedules);
+  const schedulesRef = useRef<ScheduledAuditJob[]>(schedules);
+  const scheduleInFlightRef = useRef(false);
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
   const [updateModalOpen, setUpdateModalOpen] = useState(false);
   const [updateInfo, setUpdateInfo] = useState<AppUpdateInfo | null>(null);
@@ -351,6 +373,16 @@ export function App() {
   useEffect(() => {
     watchlistSettingsRef.current = watchlistSettings;
   }, [watchlistSettings]);
+
+  useEffect(() => {
+    schedulesRef.current = schedules;
+  }, [schedules]);
+
+  const updateSchedules = useCallback((next: ScheduledAuditJob[]) => {
+    schedulesRef.current = next;
+    setSchedules(next);
+    saveSchedules(next);
+  }, []);
 
   const refreshCacheIndex = useCallback(() => {
     setCachedDomainsMap(listCachedDomains());
@@ -899,6 +931,115 @@ export function App() {
     return () => window.clearInterval(id);
   }, [pollAnalyticsDomain]);
 
+  const runScheduleNow = useCallback(
+    async (job: ScheduledAuditJob) => {
+      const target = job.domain.trim();
+      if (!target) return;
+      const nowIso = new Date().toISOString();
+      try {
+        const res = await queryDomain({
+          domain: target,
+          record_types: ["A", "AAAA", "CNAME", "MX", "TXT", "NS", "SOA", "CAA"],
+          resolvers: ["cloudflare", "google"],
+          custom_resolver: null,
+          dkim_selectors: [],
+        });
+
+        let savedPath: string | null = null;
+        if (job.archiveDir.trim()) {
+          const safeDomain = target.replace(/[^a-zA-Z0-9._-]/g, "_");
+          const dateStamp = nowIso.slice(0, 10);
+          const ext = job.format === "md" ? "md" : "html";
+          const filename = `${safeDomain}-audit-${dateStamp}.${ext}`;
+          const content =
+            job.format === "md"
+              ? formatAsAuditMarkdown(res)
+              : formatAsAuditHtml(res);
+          savedPath = await writeArchiveReport(
+            job.archiveDir.trim(),
+            filename,
+            content,
+          );
+        }
+
+        if (res.health) {
+          void auditSaveSnapshot({
+            domain: res.domain,
+            health_score: res.health.score,
+            health_grade: res.health.grade,
+            open_ports_count: res.ports.open_count,
+            social_score: null,
+            seo_score: null,
+            perf_score: null,
+            a11y_score: null,
+            privacy_score: null,
+            category_scores_json: "{}",
+            summary_json: JSON.stringify({
+              summary: res.health.summary,
+              scheduled: true,
+            }),
+          }).catch(() => {});
+        }
+
+        if (job.notifyWebhook) {
+          void webhooksDispatch(
+            "scheduled_audit",
+            `Scheduled Audit: ${res.domain}`,
+            res.health
+              ? `Grade ${res.health.grade} (${res.health.score}/100)${savedPath ? ` · Saved ${savedPath}` : ""}`
+              : `Completed lookup for ${res.domain}`,
+            res.health && res.health.score < 70 ? "warning" : "info",
+          ).catch(() => {});
+        }
+
+        updateSchedules(
+          schedulesRef.current.map((s) =>
+            s.id === job.id
+              ? {
+                  ...s,
+                  lastRunAt: nowIso,
+                  lastSavedPath: savedPath ?? s.lastSavedPath,
+                  lastError: null,
+                }
+              : s,
+          ),
+        );
+        notify(
+          savedPath
+            ? `Archived scheduled audit for ${target}`
+            : `Completed scheduled audit for ${target}`,
+        );
+      } catch (err) {
+        updateSchedules(
+          schedulesRef.current.map((s) =>
+            s.id === job.id
+              ? {
+                  ...s,
+                  lastRunAt: nowIso,
+                  lastError: String(err),
+                }
+              : s,
+          ),
+        );
+        notify(`Scheduled audit failed for ${target}: ${String(err)}`);
+      }
+    },
+    [notify, updateSchedules],
+  );
+
+  useEffect(() => {
+    const id = window.setInterval(() => {
+      if (scheduleInFlightRef.current) return;
+      const due = schedulesRef.current.find((j) => isScheduleDue(j));
+      if (!due) return;
+      scheduleInFlightRef.current = true;
+      void runScheduleNow(due).finally(() => {
+        scheduleInFlightRef.current = false;
+      });
+    }, 60_000);
+    return () => window.clearInterval(id);
+  }, [runScheduleNow]);
+
   // Multi-domain background daily-activity DB syncer (runs every 60s)
   useEffect(() => {
     const runDueDailySyncs = async () => {
@@ -1227,6 +1368,39 @@ export function App() {
         setReportCachedAt(savedEntry.cachedAt);
         setReportChanges(changes);
         refreshCacheIndex();
+
+        if (res.health) {
+          const cachedSubs = savedEntry.subResults ?? {};
+          const cachedSocial =
+            cachedSubs.seo && !cachedSubs.seo.error
+              ? computeSocialMediaScore(cachedSubs.seo).score
+              : null;
+          void auditSaveSnapshot({
+            domain: res.domain,
+            health_score: res.health.score,
+            health_grade: res.health.grade,
+            open_ports_count: res.ports.open_count,
+            social_score: cachedSocial,
+            seo_score:
+              cachedSubs.seo && !cachedSubs.seo.error
+                ? cachedSubs.seo.score
+                : null,
+            perf_score:
+              cachedSubs.perf && !cachedSubs.perf.error
+                ? cachedSubs.perf.score
+                : null,
+            a11y_score:
+              cachedSubs.compliance && !cachedSubs.compliance.error
+                ? cachedSubs.compliance.accessibility.score
+                : null,
+            privacy_score:
+              cachedSubs.compliance && !cachedSubs.compliance.error
+                ? cachedSubs.compliance.privacy.score
+                : null,
+            category_scores_json: "{}",
+            summary_json: JSON.stringify({ summary: res.health.summary }),
+          }).catch(() => {});
+        }
 
         const firstOk =
           res.resolvers.find((r) => r.status === "ok") ?? res.resolvers[0];
@@ -1654,6 +1828,16 @@ export function App() {
 
             <button
               type="button"
+              onClick={() => setBackupModalOpen(true)}
+              title="Scheduled Audits & Encrypted Backup"
+              aria-label="Scheduled Audits and Encrypted Backup"
+              className="inline-flex shrink-0 items-center justify-center rounded-lg border border-line-strong bg-surface-alt p-1.5 text-ink-muted transition hover:text-ink"
+            >
+              <CalendarClock className="h-3.5 w-3.5" />
+            </button>
+
+            <button
+              type="button"
               onClick={() => {
                 const next = !minimizeToTray;
                 setMinimizeToTrayState(next);
@@ -1866,6 +2050,7 @@ export function App() {
                 cacheCount={cacheCount}
                 onOpenCommandPalette={() => setCommandPaletteOpen(true)}
                 onOpenWebhooks={() => setWebhooksModalOpen(true)}
+                onOpenBackupSchedules={() => setBackupModalOpen(true)}
               />
             )}
 
@@ -2258,6 +2443,24 @@ export function App() {
                         </button>
                         <button
                           type="button"
+                          onClick={() => setActiveTab("site-audit")}
+                          className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition ${
+                            activeTab === "site-audit"
+                              ? "bg-sky-500/15 text-sky-700 ring-1 ring-sky-500/30 dark:text-sky-300"
+                              : "text-ink-muted hover:bg-surface-alt hover:text-ink"
+                          }`}
+                        >
+                          <ClipboardCheck className="h-3.5 w-3.5" />
+                          Site Audit
+                          {activeSubResults.compliance &&
+                            !activeSubResults.compliance.error && (
+                              <span className="rounded-full bg-sky-500/20 px-1.5 py-0.2 font-mono text-[10px] font-semibold text-sky-700 dark:text-sky-300">
+                                {activeSubResults.compliance.overall_grade}
+                              </span>
+                            )}
+                        </button>
+                        <button
+                          type="button"
                           onClick={() => setActiveTab("analytics")}
                           className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition ${
                             activeTab === "analytics"
@@ -2497,6 +2700,18 @@ export function App() {
                             smtpRes,
                           );
                         }}
+                        initialEmailAudit={activeSubResults.emailAudit}
+                        onEmailAuditResult={(auditRes) => {
+                          setActiveSubResults((prev) => ({
+                            ...prev,
+                            emailAudit: auditRes,
+                          }));
+                          void saveCachedSubResult(
+                            report.domain,
+                            "emailAudit",
+                            auditRes,
+                          );
+                        }}
                         onNotify={notify}
                       />
                     )}
@@ -2599,6 +2814,7 @@ export function App() {
                           report={report}
                           seoReport={activeSubResults.seo}
                           perfReport={activeSubResults.perf}
+                          complianceReport={activeSubResults.compliance}
                           onNotify={notify}
                         />
                       ) : (
@@ -2754,6 +2970,33 @@ export function App() {
                       />
                     )}
 
+                    {activeTab === "site-audit" && (
+                      <SiteAuditPanel
+                        domain={report.domain}
+                        initialCrawl={activeSubResults.crawl}
+                        initialCompliance={activeSubResults.compliance}
+                        onCrawlResult={(crawlRes) => {
+                          setActiveSubResults((prev) => ({
+                            ...prev,
+                            crawl: crawlRes,
+                          }));
+                          void saveCachedSubResult(report.domain, "crawl", crawlRes);
+                        }}
+                        onComplianceResult={(compRes) => {
+                          setActiveSubResults((prev) => ({
+                            ...prev,
+                            compliance: compRes,
+                          }));
+                          void saveCachedSubResult(
+                            report.domain,
+                            "compliance",
+                            compRes,
+                          );
+                        }}
+                        onNotify={notify}
+                      />
+                    )}
+
                     {activeTab === "analytics" && (
                       <AnalyticsPanel
                         domains={analyticsDomains}
@@ -2806,6 +3049,8 @@ export function App() {
           report={report}
           seoReport={activeSubResults.seo}
           perfReport={activeSubResults.perf}
+          complianceReport={activeSubResults.compliance}
+          crawlReport={activeSubResults.crawl}
           onSeoLoaded={(seoRes) => {
             setActiveSubResults((prev) => ({
               ...prev,
@@ -2821,6 +3066,25 @@ export function App() {
       {webhooksModalOpen && (
         <WebhooksModal
           onClose={() => setWebhooksModalOpen(false)}
+          onNotify={notify}
+        />
+      )}
+
+      {backupModalOpen && (
+        <BackupSchedulesModal
+          schedules={schedules}
+          onUpdateSchedules={updateSchedules}
+          onRunScheduleNow={runScheduleNow}
+          onAfterRestore={() => {
+            updateWatchlist(loadWatchlist());
+            updateWatchlistSettings(loadWatchlistSettings());
+            setSchedules(loadSchedules());
+            setHistory(loadHistory());
+            void refreshAnalyticsDomains();
+            void refreshAnalyticsAlerts();
+            notify("Restored Domain Tools configuration & SQLite records");
+          }}
+          onClose={() => setBackupModalOpen(false)}
           onNotify={notify}
         />
       )}
@@ -2867,6 +3131,7 @@ export function App() {
           );
         }}
         onOpenWebhooks={() => setWebhooksModalOpen(true)}
+        onOpenBackupSchedules={() => setBackupModalOpen(true)}
         onSyncAnalytics={() => void handleSyncAllAnalytics()}
         onClearCache={() => void handleClearCache()}
         onCheckUpdates={() => {

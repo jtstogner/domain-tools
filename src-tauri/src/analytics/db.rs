@@ -258,6 +258,43 @@ impl AnalyticsDb {
             CREATE INDEX IF NOT EXISTS idx_perf_history_domain
                 ON perf_history (domain, checked_at DESC);
 
+            CREATE TABLE IF NOT EXISTS audit_snapshots (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                domain TEXT NOT NULL,
+                captured_at TEXT NOT NULL,
+                health_score INTEGER NOT NULL,
+                health_grade TEXT NOT NULL,
+                open_ports_count INTEGER NOT NULL,
+                social_score INTEGER,
+                seo_score INTEGER,
+                perf_score INTEGER,
+                a11y_score INTEGER,
+                privacy_score INTEGER,
+                category_scores_json TEXT NOT NULL,
+                summary_json TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS dmarc_reports (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                domain TEXT NOT NULL,
+                org_name TEXT NOT NULL,
+                report_id TEXT NOT NULL,
+                date_begin INTEGER NOT NULL,
+                date_end INTEGER NOT NULL,
+                total_messages INTEGER NOT NULL,
+                pass_count INTEGER NOT NULL,
+                fail_count INTEGER NOT NULL,
+                dkim_pass_count INTEGER NOT NULL,
+                spf_pass_count INTEGER NOT NULL,
+                saved_at TEXT NOT NULL,
+                UNIQUE(domain, org_name, report_id)
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_audit_snapshots_domain
+                ON audit_snapshots (domain, id DESC);
+            CREATE INDEX IF NOT EXISTS idx_dmarc_reports_domain
+                ON dmarc_reports (domain, date_begin ASC);
+
             CREATE INDEX IF NOT EXISTS idx_profiles_prop_date
                 ON visitor_profiles (property_id, activity_date);
             CREATE INDEX IF NOT EXISTS idx_profiles_domain_date
@@ -1770,6 +1807,410 @@ impl AnalyticsDb {
         out.reverse();
         Ok(out)
     }
+
+    pub fn save_audit_snapshot(
+        &self,
+        input: crate::models::AuditSnapshotInput,
+    ) -> Result<crate::models::AuditSnapshotRecord, String> {
+        let now = Utc::now().to_rfc3339();
+        let domain = crate::dns::normalize_domain(&input.domain)?;
+        let conn = self.lock_conn()?;
+        conn.execute(
+            "INSERT INTO audit_snapshots (domain, captured_at, health_score, health_grade, open_ports_count, social_score, seo_score, perf_score, a11y_score, privacy_score, category_scores_json, summary_json)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+            params![
+                domain,
+                now,
+                i64::from(input.health_score),
+                input.health_grade,
+                input.open_ports_count as i64,
+                input.social_score.map(i64::from),
+                input.seo_score.map(i64::from),
+                input.perf_score.map(i64::from),
+                input.a11y_score.map(i64::from),
+                input.privacy_score.map(i64::from),
+                input.category_scores_json,
+                input.summary_json
+            ],
+        )
+        .map_err(|e| format!("Failed saving audit snapshot: {e}"))?;
+        let id = conn.last_insert_rowid();
+        Ok(crate::models::AuditSnapshotRecord {
+            id,
+            domain,
+            captured_at: now,
+            health_score: input.health_score,
+            health_grade: input.health_grade,
+            open_ports_count: input.open_ports_count,
+            social_score: input.social_score,
+            seo_score: input.seo_score,
+            perf_score: input.perf_score,
+            a11y_score: input.a11y_score,
+            privacy_score: input.privacy_score,
+            category_scores_json: input.category_scores_json,
+            summary_json: input.summary_json,
+        })
+    }
+
+    pub fn list_audit_snapshots(
+        &self,
+        domain: &str,
+        limit: u32,
+    ) -> Result<Vec<crate::models::AuditSnapshotRecord>, String> {
+        let domain = crate::dns::normalize_domain(domain)?;
+        let conn = self.lock_conn()?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT id, domain, captured_at, health_score, health_grade, open_ports_count,
+                        social_score, seo_score, perf_score, a11y_score, privacy_score,
+                        category_scores_json, summary_json
+                 FROM audit_snapshots
+                 WHERE domain = ?1
+                 ORDER BY id DESC
+                 LIMIT ?2",
+            )
+            .map_err(|e| format!("Failed listing audit snapshots: {e}"))?;
+        let rows = stmt
+            .query_map(params![domain, limit.max(1)], |row| {
+                let opt_u8 = |v: Option<i64>| v.map(|n| n.clamp(0, 100) as u8);
+                Ok(crate::models::AuditSnapshotRecord {
+                    id: row.get(0)?,
+                    domain: row.get(1)?,
+                    captured_at: row.get(2)?,
+                    health_score: row.get::<_, i64>(3)?.clamp(0, 100) as u8,
+                    health_grade: row.get(4)?,
+                    open_ports_count: row.get::<_, i64>(5)?.max(0) as usize,
+                    social_score: opt_u8(row.get(6)?),
+                    seo_score: opt_u8(row.get(7)?),
+                    perf_score: opt_u8(row.get(8)?),
+                    a11y_score: opt_u8(row.get(9)?),
+                    privacy_score: opt_u8(row.get(10)?),
+                    category_scores_json: row.get(11)?,
+                    summary_json: row.get(12)?,
+                })
+            })
+            .map_err(|e| format!("Failed mapping audit snapshots: {e}"))?;
+        let mut out = Vec::new();
+        for item in rows {
+            out.push(item.map_err(|e| format!("Row read error: {e}"))?);
+        }
+        Ok(out)
+    }
+
+    pub fn delete_audit_snapshot(&self, id: i64) -> Result<(), String> {
+        let conn = self.lock_conn()?;
+        conn.execute("DELETE FROM audit_snapshots WHERE id = ?1", params![id])
+            .map_err(|e| format!("Failed deleting audit snapshot: {e}"))?;
+        Ok(())
+    }
+
+    pub fn save_dmarc_report(
+        &self,
+        input: crate::models::DmarcArchiveInput,
+    ) -> Result<crate::models::DmarcArchiveRecord, String> {
+        let now = Utc::now().to_rfc3339();
+        let domain = crate::dns::normalize_domain(&input.domain)?;
+        let conn = self.lock_conn()?;
+        conn.execute(
+            "INSERT INTO dmarc_reports (domain, org_name, report_id, date_begin, date_end, total_messages, pass_count, fail_count, dkim_pass_count, spf_pass_count, saved_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+             ON CONFLICT(domain, org_name, report_id) DO UPDATE SET
+               date_begin = excluded.date_begin,
+               date_end = excluded.date_end,
+               total_messages = excluded.total_messages,
+               pass_count = excluded.pass_count,
+               fail_count = excluded.fail_count,
+               dkim_pass_count = excluded.dkim_pass_count,
+               spf_pass_count = excluded.spf_pass_count,
+               saved_at = excluded.saved_at",
+            params![
+                domain,
+                input.org_name,
+                input.report_id,
+                input.date_begin,
+                input.date_end,
+                input.total_messages,
+                input.pass_count,
+                input.fail_count,
+                input.dkim_pass_count,
+                input.spf_pass_count,
+                now
+            ],
+        )
+        .map_err(|e| format!("Failed saving DMARC report: {e}"))?;
+        let id: i64 = conn
+            .query_row(
+                "SELECT id FROM dmarc_reports WHERE domain = ?1 AND org_name = ?2 AND report_id = ?3",
+                params![domain, input.org_name, input.report_id],
+                |r| r.get(0),
+            )
+            .map_err(|e| format!("Failed loading saved DMARC report id: {e}"))?;
+        Ok(crate::models::DmarcArchiveRecord {
+            id,
+            domain,
+            org_name: input.org_name,
+            report_id: input.report_id,
+            date_begin: input.date_begin,
+            date_end: input.date_end,
+            total_messages: input.total_messages,
+            pass_count: input.pass_count,
+            fail_count: input.fail_count,
+            dkim_pass_count: input.dkim_pass_count,
+            spf_pass_count: input.spf_pass_count,
+            saved_at: now,
+        })
+    }
+
+    pub fn list_dmarc_reports(
+        &self,
+        domain: Option<&str>,
+        limit: u32,
+    ) -> Result<Vec<crate::models::DmarcArchiveRecord>, String> {
+        let conn = self.lock_conn()?;
+        let mut out = Vec::new();
+        if let Some(d) = domain.map(str::trim).filter(|s| !s.is_empty()) {
+            let clean = crate::dns::normalize_domain(d)?;
+            let mut stmt = conn
+                .prepare(
+                    "SELECT id, domain, org_name, report_id, date_begin, date_end, total_messages, pass_count, fail_count, dkim_pass_count, spf_pass_count, saved_at
+                     FROM dmarc_reports WHERE domain = ?1 ORDER BY date_begin ASC, id ASC LIMIT ?2",
+                )
+                .map_err(|e| format!("Failed querying DMARC reports: {e}"))?;
+            let rows = stmt
+                .query_map(params![clean, limit.max(1)], |row| {
+                    Ok(crate::models::DmarcArchiveRecord {
+                        id: row.get(0)?,
+                        domain: row.get(1)?,
+                        org_name: row.get(2)?,
+                        report_id: row.get(3)?,
+                        date_begin: row.get(4)?,
+                        date_end: row.get(5)?,
+                        total_messages: row.get(6)?,
+                        pass_count: row.get(7)?,
+                        fail_count: row.get(8)?,
+                        dkim_pass_count: row.get(9)?,
+                        spf_pass_count: row.get(10)?,
+                        saved_at: row.get(11)?,
+                    })
+                })
+                .map_err(|e| format!("Failed mapping DMARC reports: {e}"))?;
+            for item in rows {
+                out.push(item.map_err(|e| format!("Row error: {e}"))?);
+            }
+        } else {
+            let mut stmt = conn
+                .prepare(
+                    "SELECT id, domain, org_name, report_id, date_begin, date_end, total_messages, pass_count, fail_count, dkim_pass_count, spf_pass_count, saved_at
+                     FROM dmarc_reports ORDER BY date_begin ASC, id ASC LIMIT ?1",
+                )
+                .map_err(|e| format!("Failed querying DMARC reports: {e}"))?;
+            let rows = stmt
+                .query_map(params![limit.max(1)], |row| {
+                    Ok(crate::models::DmarcArchiveRecord {
+                        id: row.get(0)?,
+                        domain: row.get(1)?,
+                        org_name: row.get(2)?,
+                        report_id: row.get(3)?,
+                        date_begin: row.get(4)?,
+                        date_end: row.get(5)?,
+                        total_messages: row.get(6)?,
+                        pass_count: row.get(7)?,
+                        fail_count: row.get(8)?,
+                        dkim_pass_count: row.get(9)?,
+                        spf_pass_count: row.get(10)?,
+                        saved_at: row.get(11)?,
+                    })
+                })
+                .map_err(|e| format!("Failed mapping DMARC reports: {e}"))?;
+            for item in rows {
+                out.push(item.map_err(|e| format!("Row error: {e}"))?);
+            }
+        }
+        Ok(out)
+    }
+
+    pub fn delete_dmarc_report(&self, id: i64) -> Result<(), String> {
+        let conn = self.lock_conn()?;
+        conn.execute("DELETE FROM dmarc_reports WHERE id = ?1", params![id])
+            .map_err(|e| format!("Failed deleting DMARC report: {e}"))?;
+        Ok(())
+    }
+
+    pub fn export_backup_tables(&self) -> Result<serde_json::Value, String> {
+        let webhooks = self.list_webhooks()?;
+        let dmarc_reports = self.list_dmarc_reports(None, 500)?;
+        let conn = self.lock_conn()?;
+
+        let mut ga_domains = Vec::new();
+        {
+            let mut stmt = conn
+                .prepare(
+                    "SELECT domain, property_id, display_name, credentials_json, client_email, project_id,
+                            enabled, poll_interval_seconds, daily_sync_minutes, sound_alerts, gsc_site_url
+                     FROM ga_domains",
+                )
+                .map_err(|e| format!("Failed reading ga_domains for backup: {e}"))?;
+            let rows = stmt
+                .query_map([], |row| {
+                    Ok(serde_json::json!({
+                        "domain": row.get::<_, String>(0)?,
+                        "property_id": row.get::<_, String>(1)?,
+                        "display_name": row.get::<_, String>(2)?,
+                        "credentials_json": row.get::<_, String>(3)?,
+                        "client_email": row.get::<_, String>(4)?,
+                        "project_id": row.get::<_, String>(5)?,
+                        "enabled": row.get::<_, i64>(6)? != 0,
+                        "poll_interval_seconds": row.get::<_, i64>(7)?,
+                        "daily_sync_minutes": row.get::<_, i64>(8)?,
+                        "sound_alerts": row.get::<_, i64>(9)? != 0,
+                        "gsc_site_url": row.get::<_, Option<String>>(10)?,
+                    }))
+                })
+                .map_err(|e| format!("Failed mapping ga_domains backup: {e}"))?;
+            for r in rows {
+                ga_domains.push(r.map_err(|e| format!("Row error: {e}"))?);
+            }
+        }
+
+        let mut snapshots = Vec::new();
+        {
+            let mut stmt = conn
+                .prepare(
+                    "SELECT domain, captured_at, health_score, health_grade, open_ports_count,
+                            social_score, seo_score, perf_score, a11y_score, privacy_score,
+                            category_scores_json, summary_json
+                     FROM audit_snapshots ORDER BY id DESC LIMIT 300",
+                )
+                .map_err(|e| format!("Failed reading audit_snapshots for backup: {e}"))?;
+            let rows = stmt
+                .query_map([], |row| {
+                    Ok(serde_json::json!({
+                        "domain": row.get::<_, String>(0)?,
+                        "captured_at": row.get::<_, String>(1)?,
+                        "health_score": row.get::<_, i64>(2)?,
+                        "health_grade": row.get::<_, String>(3)?,
+                        "open_ports_count": row.get::<_, i64>(4)?,
+                        "social_score": row.get::<_, Option<i64>>(5)?,
+                        "seo_score": row.get::<_, Option<i64>>(6)?,
+                        "perf_score": row.get::<_, Option<i64>>(7)?,
+                        "a11y_score": row.get::<_, Option<i64>>(8)?,
+                        "privacy_score": row.get::<_, Option<i64>>(9)?,
+                        "category_scores_json": row.get::<_, String>(10)?,
+                        "summary_json": row.get::<_, String>(11)?,
+                    }))
+                })
+                .map_err(|e| format!("Failed mapping audit_snapshots backup: {e}"))?;
+            for r in rows {
+                snapshots.push(r.map_err(|e| format!("Row error: {e}"))?);
+            }
+        }
+
+        Ok(serde_json::json!({
+            "ga_domains": ga_domains,
+            "webhooks": webhooks,
+            "audit_snapshots": snapshots,
+            "dmarc_reports": dmarc_reports,
+        }))
+    }
+
+    pub fn import_backup_tables(&self, data: &serde_json::Value) -> Result<usize, String> {
+        let mut count = 0usize;
+        let now = Utc::now().to_rfc3339();
+        let conn = self.lock_conn()?;
+
+        if let Some(arr) = data.get("ga_domains").and_then(|v| v.as_array()) {
+            for item in arr {
+                let Some(domain) = item.get("domain").and_then(|v| v.as_str()) else { continue };
+                let Some(prop) = item.get("property_id").and_then(|v| v.as_str()) else { continue };
+                let Some(creds) = item.get("credentials_json").and_then(|v| v.as_str()) else { continue };
+                let disp = item.get("display_name").and_then(|v| v.as_str()).unwrap_or(domain);
+                let email = item.get("client_email").and_then(|v| v.as_str()).unwrap_or("");
+                let proj = item.get("project_id").and_then(|v| v.as_str()).unwrap_or("");
+                let enabled = if item.get("enabled").and_then(|v| v.as_bool()).unwrap_or(true) { 1i64 } else { 0i64 };
+                let poll = item.get("poll_interval_seconds").and_then(|v| v.as_i64()).unwrap_or(20);
+                let daily = item.get("daily_sync_minutes").and_then(|v| v.as_i64()).unwrap_or(15);
+                let sound = if item.get("sound_alerts").and_then(|v| v.as_bool()).unwrap_or(true) { 1i64 } else { 0i64 };
+                let gsc = item.get("gsc_site_url").and_then(|v| v.as_str());
+                conn.execute(
+                    "INSERT INTO ga_domains (domain, property_id, display_name, credentials_json, client_email, project_id, enabled, poll_interval_seconds, daily_sync_minutes, sound_alerts, gsc_site_url, created_at, updated_at)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?12)
+                     ON CONFLICT(domain) DO UPDATE SET
+                       property_id = excluded.property_id,
+                       display_name = excluded.display_name,
+                       credentials_json = excluded.credentials_json,
+                       client_email = excluded.client_email,
+                       project_id = excluded.project_id,
+                       enabled = excluded.enabled,
+                       poll_interval_seconds = excluded.poll_interval_seconds,
+                       daily_sync_minutes = excluded.daily_sync_minutes,
+                       sound_alerts = excluded.sound_alerts,
+                       gsc_site_url = excluded.gsc_site_url,
+                       updated_at = excluded.updated_at",
+                    params![domain, prop, disp, creds, email, proj, enabled, poll, daily, sound, gsc, now],
+                )
+                .map_err(|e| format!("Failed restoring ga_domain '{domain}': {e}"))?;
+                count += 1;
+            }
+        }
+
+        if let Some(arr) = data.get("webhooks").and_then(|v| v.as_array()) {
+            for item in arr {
+                let Some(url) = item.get("url").and_then(|v| v.as_str()) else { continue };
+                let name = item.get("name").and_then(|v| v.as_str()).unwrap_or("Restored Webhook");
+                let provider = item.get("provider").and_then(|v| v.as_str()).unwrap_or("generic");
+                let enabled = if item.get("enabled").and_then(|v| v.as_bool()).unwrap_or(true) { 1i64 } else { 0i64 };
+                let events_json = serde_json::to_string(
+                    item.get("events").unwrap_or(&serde_json::json!(["watchlist_drift"])),
+                )
+                .unwrap_or_else(|_| "[]".to_string());
+                let exists: i64 = conn
+                    .query_row(
+                        "SELECT COUNT(*) FROM webhook_endpoints WHERE url = ?1",
+                        params![url],
+                        |r| r.get(0),
+                    )
+                    .unwrap_or(0);
+                if exists == 0 {
+                    conn.execute(
+                        "INSERT INTO webhook_endpoints (name, provider, url, enabled, events_json, created_at)
+                         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                        params![name, provider, url, enabled, events_json, now],
+                    )
+                    .map_err(|e| format!("Failed restoring webhook: {e}"))?;
+                    count += 1;
+                }
+            }
+        }
+
+        if let Some(arr) = data.get("dmarc_reports").and_then(|v| v.as_array()) {
+            for item in arr {
+                let Some(domain) = item.get("domain").and_then(|v| v.as_str()) else { continue };
+                let Some(org_name) = item.get("org_name").and_then(|v| v.as_str()) else { continue };
+                let Some(report_id) = item.get("report_id").and_then(|v| v.as_str()) else { continue };
+                conn.execute(
+                    "INSERT OR IGNORE INTO dmarc_reports (domain, org_name, report_id, date_begin, date_end, total_messages, pass_count, fail_count, dkim_pass_count, spf_pass_count, saved_at)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+                    params![
+                        domain,
+                        org_name,
+                        report_id,
+                        item.get("date_begin").and_then(|v| v.as_i64()).unwrap_or(0),
+                        item.get("date_end").and_then(|v| v.as_i64()).unwrap_or(0),
+                        item.get("total_messages").and_then(|v| v.as_i64()).unwrap_or(0),
+                        item.get("pass_count").and_then(|v| v.as_i64()).unwrap_or(0),
+                        item.get("fail_count").and_then(|v| v.as_i64()).unwrap_or(0),
+                        item.get("dkim_pass_count").and_then(|v| v.as_i64()).unwrap_or(0),
+                        item.get("spf_pass_count").and_then(|v| v.as_i64()).unwrap_or(0),
+                        now
+                    ],
+                )
+                .map_err(|e| format!("Failed restoring DMARC report: {e}"))?;
+                count += 1;
+            }
+        }
+
+        Ok(count)
+    }
 }
 
 #[cfg(test)]
@@ -2023,5 +2464,51 @@ mod tests {
         assert_eq!(pts[0].domain, "example.com");
         assert_eq!(pts[0].score, 96);
         assert_eq!(pts[0].ttfb_ms, 145);
+    }
+
+    #[test]
+    fn test_audit_snapshots_and_dmarc_reports_crud() {
+        let db = AnalyticsDb::open_in_memory().unwrap();
+        let snap = db
+            .save_audit_snapshot(crate::models::AuditSnapshotInput {
+                domain: "EXAMPLE.COM".to_string(),
+                health_score: 82,
+                health_grade: "B".to_string(),
+                open_ports_count: 3,
+                social_score: Some(70),
+                seo_score: Some(85),
+                perf_score: Some(90),
+                a11y_score: Some(88),
+                privacy_score: Some(92),
+                category_scores_json: r#"{"DNS":"15/15"}"#.to_string(),
+                summary_json: r#"{"summary":"ok"}"#.to_string(),
+            })
+            .unwrap();
+        assert_eq!(snap.domain, "example.com");
+        let list = db.list_audit_snapshots("example.com", 20).unwrap();
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].a11y_score, Some(88));
+        db.delete_audit_snapshot(snap.id).unwrap();
+        assert!(db.list_audit_snapshots("example.com", 20).unwrap().is_empty());
+
+        let rep = db
+            .save_dmarc_report(crate::models::DmarcArchiveInput {
+                domain: "example.com".to_string(),
+                org_name: "google.com".to_string(),
+                report_id: "rep-100".to_string(),
+                date_begin: 1700000000,
+                date_end: 1700086400,
+                total_messages: 150,
+                pass_count: 145,
+                fail_count: 5,
+                dkim_pass_count: 145,
+                spf_pass_count: 140,
+            })
+            .unwrap();
+        assert_eq!(rep.total_messages, 150);
+        let dlist = db.list_dmarc_reports(Some("example.com"), 50).unwrap();
+        assert_eq!(dlist.len(), 1);
+        db.delete_dmarc_report(rep.id).unwrap();
+        assert!(db.list_dmarc_reports(Some("example.com"), 50).unwrap().is_empty());
     }
 }

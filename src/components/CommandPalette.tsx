@@ -2,6 +2,8 @@ import {
   Activity,
   BarChart3,
   Bookmark,
+  CalendarClock,
+  ClipboardCheck,
   Command,
   FileDiff,
   Gauge,
@@ -38,6 +40,7 @@ export interface CommandPaletteProps {
   onToggleTheme: () => void;
   onToggleTray: () => void;
   onOpenWebhooks: () => void;
+  onOpenBackupSchedules?: () => void;
   onSyncAnalytics: () => void;
   onClearCache: () => void;
   onCheckUpdates?: () => void;
@@ -87,6 +90,7 @@ export function CommandPalette({
   onToggleTheme,
   onToggleTray,
   onOpenWebhooks,
+  onOpenBackupSchedules,
   onSyncAnalytics,
   onClearCache,
   onCheckUpdates,
@@ -164,6 +168,7 @@ export function CommandPalette({
         ["website", "Tab: Website Stack & Cookies", Layers],
         ["seo", "Tab: SEO & Social Preview", SearchCheck],
         ["performance", "Tab: Performance & PageSpeed", Gauge],
+        ["site-audit", "Tab: Site Audit (Links, WCAG, Privacy, SRI, CSP)", ClipboardCheck],
         ["analytics", "Tab: Site Analytics", BarChart3],
         ["diff", "Tab: Diff & Snapshots", FileDiff],
         ["zone", "Tab: Zone / IaC Export", Layers],
@@ -227,6 +232,18 @@ export function CommandPalette({
         run: onClearCache,
       },
     );
+
+    if (onOpenBackupSchedules) {
+      items.push({
+        id: "act-backup-schedules",
+        section: "Actions",
+        title: "Scheduled Audits & Encrypted Backup",
+        subtitle: "Configure automated report archiving or export/restore .dtbackup",
+        keywords: "backup restore schedule archive export encrypted",
+        icon: CalendarClock,
+        run: onOpenBackupSchedules,
+      });
+    }
 
     if (onCheckUpdates) {
       items.push({
@@ -299,6 +316,7 @@ export function CommandPalette({
     onSwitchWorkspace,
     onSelectInspectorTab,
     onOpenWebhooks,
+    onOpenBackupSchedules,
     onSyncAnalytics,
     onToggleTheme,
     onToggleTray,

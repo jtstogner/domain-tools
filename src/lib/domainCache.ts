@@ -2,11 +2,14 @@ import type {
   CtHistoryReport,
   DnsQueryReport,
   DnsTraceReport,
+  EmailDeliverabilityAudit,
   IpDeepScanReport,
+  LinkCrawlReport,
   PerformanceAuditReport,
   ResolverResult,
   SecurityReport,
   SeoAuditReport,
+  SiteComplianceReport,
   SmtpDeliverabilityReport,
   TracerouteReport,
   TyposquatReport,
@@ -22,6 +25,9 @@ export interface CachedSubResults {
   traceroute?: Record<string, TracerouteReport>;
   seo?: SeoAuditReport;
   perf?: PerformanceAuditReport;
+  crawl?: LinkCrawlReport;
+  compliance?: SiteComplianceReport;
+  emailAudit?: EmailDeliverabilityAudit;
 }
 
 export interface CachedDomainEntry {

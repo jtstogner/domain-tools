@@ -1,5 +1,7 @@
 import {
   AlertTriangle,
+  BarChart3,
+  BookmarkPlus,
   CheckCircle2,
   FileSpreadsheet,
   Globe2,
@@ -10,12 +12,18 @@ import {
   Trash2,
   Upload,
 } from "lucide-react";
-import { type DragEvent, useRef, useState } from "react";
+import { type DragEvent, useEffect, useMemo, useRef, useState } from "react";
+import {
+  dmarcDeleteReport,
+  dmarcListReports,
+  dmarcSaveReport,
+} from "../../lib/api";
 import {
   decompressGzipBytes,
   parseDmarcOrTlsRpt,
   type ParsedEmailReport,
 } from "../../lib/dmarcReportParser";
+import type { DmarcArchiveRecord } from "../../types/dns";
 
 export interface DmarcReportViewerTabProps {
   onInspectDomain: (domain: string) => void;
@@ -130,22 +138,87 @@ export function DmarcReportViewerTab({
   const [error, setError] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
   const [showRawRows, setShowRawRows] = useState(false);
+  const [savedReports, setSavedReports] = useState<DmarcArchiveRecord[]>([]);
+  const [savingArchive, setSavingArchive] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-  const parseContent = (text: string) => {
+  const loadArchive = async () => {
+    try {
+      const list = await dmarcListReports(undefined, 60);
+      setSavedReports(list);
+    } catch {
+      // Non-tauri / ignore
+    }
+  };
+
+  useEffect(() => {
+    void loadArchive();
+  }, []);
+
+  const saveParsedDmarcToArchive = async (
+    reportToSave: Extract<ParsedEmailReport, { kind: "dmarc" }>,
+    silent = false,
+  ) => {
+    setSavingArchive(true);
+    try {
+      const beginSec = Math.floor(Date.parse(reportToSave.dateRange.begin) / 1000) || 0;
+      const endSec = Math.floor(Date.parse(reportToSave.dateRange.end) / 1000) || 0;
+      const saved = await dmarcSaveReport({
+        domain: reportToSave.domain,
+        org_name: reportToSave.orgName,
+        report_id: reportToSave.reportId,
+        date_begin: beginSec,
+        date_end: endSec,
+        total_messages: reportToSave.totalMessages,
+        pass_count: reportToSave.dmarcPassCount,
+        fail_count: Math.max(0, reportToSave.totalMessages - reportToSave.dmarcPassCount),
+        dkim_pass_count: reportToSave.dkimAlignedCount,
+        spf_pass_count: reportToSave.spfAlignedCount,
+      });
+      setSavedReports((prev) => [
+        saved,
+        ...prev.filter((r) => r.id !== saved.id),
+      ]);
+      if (!silent) onNotify(`Saved DMARC report (${reportToSave.domain}) to SQLite archive`);
+    } catch (err) {
+      if (!silent) onNotify(`Archive save failed: ${String(err)}`);
+    } finally {
+      setSavingArchive(false);
+    }
+  };
+
+  const handleDeleteArchived = async (id: number) => {
+    try {
+      await dmarcDeleteReport(id);
+      setSavedReports((prev) => prev.filter((r) => r.id !== id));
+      onNotify("Deleted archived DMARC report");
+    } catch (err) {
+      onNotify(`Delete failed: ${String(err)}`);
+    }
+  };
+
+  const chronologicalTrend = useMemo(() => {
+    return [...savedReports]
+      .sort((a, b) => a.date_begin - b.date_begin || a.id - b.id)
+      .slice(-16);
+  }, [savedReports]);
+
+  const parseContent = (text: string): ParsedEmailReport | null => {
     setRawText(text);
     if (!text.trim()) {
       setParsed(null);
       setError(null);
-      return;
+      return null;
     }
     try {
       const res = parseDmarcOrTlsRpt(text);
       setParsed(res);
       setError(null);
+      return res;
     } catch (err) {
       setParsed(null);
       setError(err instanceof Error ? err.message : String(err));
+      return null;
     }
   };
 
@@ -153,8 +226,11 @@ export function DmarcReportViewerTab({
     try {
       const buf = await file.arrayBuffer();
       const text = await decompressGzipBytes(buf);
-      parseContent(text);
+      const res = parseContent(text);
       onNotify(`Loaded ${file.name}`);
+      if (res && res.kind === "dmarc") {
+        void saveParsedDmarcToArchive(res, true);
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     }
@@ -330,10 +406,21 @@ export function DmarcReportViewerTab({
             <span>
               Report ID: <span className="font-mono text-ink-secondary">{parsed.reportId}</span>
             </span>
-            <span className="font-mono">
-              {parsed.dateRange.begin.slice(0, 19).replace("T", " ")} →{" "}
-              {parsed.dateRange.end.slice(0, 19).replace("T", " ")} UTC
-            </span>
+            <div className="flex flex-wrap items-center gap-3">
+              <span className="font-mono">
+                {parsed.dateRange.begin.slice(0, 19).replace("T", " ")} →{" "}
+                {parsed.dateRange.end.slice(0, 19).replace("T", " ")} UTC
+              </span>
+              <button
+                type="button"
+                disabled={savingArchive}
+                onClick={() => void saveParsedDmarcToArchive(parsed)}
+                className="inline-flex items-center gap-1 rounded-md border border-sky-500/40 bg-sky-500/10 px-2 py-0.5 text-[11px] font-medium text-sky-700 hover:bg-sky-500/20 disabled:opacity-50 dark:text-sky-300"
+              >
+                <BookmarkPlus className="h-3 w-3" />
+                {savingArchive ? "Saving..." : "Save to SQLite Trend"}
+              </button>
+            </div>
           </div>
 
           {/* Source IP Breakdown Table */}
@@ -642,6 +729,161 @@ export function DmarcReportViewerTab({
           ))}
         </div>
       )}
+
+      {/* SQLite DMARC Alignment Trend Archive */}
+      <div className="rounded-xl border border-line bg-surface p-4 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <BarChart3 className="h-4 w-4 text-sky-600 dark:text-sky-400" />
+            <div>
+              <h4 className="text-xs font-semibold text-ink">
+                Saved DMARC Alignment Trend Archive ({savedReports.length})
+              </h4>
+              <p className="text-[11px] text-ink-muted">
+                Aggregated DMARC reports stored in SQLite for historical SPF/DKIM alignment tracking.
+              </p>
+            </div>
+          </div>
+        </div>
+
+        {savedReports.length === 0 ? (
+          <div className="rounded-lg border border-dashed border-line bg-canvas px-4 py-5 text-center text-xs text-ink-muted">
+            No archived DMARC XML reports yet. Drop a <span className="font-mono">.xml/.gz</span> file or click{" "}
+            <span className="font-semibold text-ink">Save to SQLite Trend</span> after parsing a report.
+          </div>
+        ) : (
+          <>
+            {chronologicalTrend.length > 0 && (
+              <div className="rounded-lg border border-line bg-canvas p-3">
+                <div className="mb-2 flex items-center justify-between text-[11px] text-ink-muted">
+                  <span>Pass Rate Trend (last {chronologicalTrend.length} archived reports)</span>
+                  <span className="font-mono">0% – 100%</span>
+                </div>
+                <svg
+                  viewBox={`0 0 ${Math.max(chronologicalTrend.length * 36, 160)} 74`}
+                  className="h-20 w-full overflow-visible"
+                  role="img"
+                  aria-label="DMARC pass rate bar chart"
+                >
+                  {chronologicalTrend.map((r, idx) => {
+                    const pct =
+                      r.total_messages > 0
+                        ? Math.round((r.pass_count / r.total_messages) * 100)
+                        : 0;
+                    const barHeight = Math.max(4, Math.round((pct / 100) * 48));
+                    const x = idx * 36 + 6;
+                    const y = 52 - barHeight;
+                    const fill =
+                      pct >= 95 ? "#10b981" : pct >= 80 ? "#f59e0b" : "#f43f5e";
+                    return (
+                      <g key={r.id}>
+                        <rect
+                          x={x}
+                          y={y}
+                          width={22}
+                          height={barHeight}
+                          rx={3}
+                          fill={fill}
+                        >
+                          <title>{`${r.domain} (${r.org_name}): ${pct}% (${r.pass_count}/${r.total_messages})`}</title>
+                        </rect>
+                        <text
+                          x={x + 11}
+                          y={66}
+                          textAnchor="middle"
+                          fontSize="9"
+                          fill="currentColor"
+                          className="fill-ink-muted font-mono"
+                        >
+                          {pct}%
+                        </text>
+                      </g>
+                    );
+                  })}
+                </svg>
+              </div>
+            )}
+
+            <div className="overflow-x-auto rounded-lg border border-line">
+              <table className="w-full border-collapse text-left text-xs">
+                <thead>
+                  <tr className="border-b border-line bg-surface-alt text-[11px] font-semibold uppercase tracking-wider text-ink-muted">
+                    <th className="px-3 py-2">Domain / Reporter</th>
+                    <th className="px-3 py-2">Period</th>
+                    <th className="px-3 py-2 text-right">Volume</th>
+                    <th className="px-3 py-2 text-right">Pass Rate</th>
+                    <th className="px-3 py-2 text-right">SPF / DKIM Aligned</th>
+                    <th className="px-3 py-2 text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-line">
+                  {savedReports.map((rec) => {
+                    const passPct =
+                      rec.total_messages > 0
+                        ? Math.round((rec.pass_count / rec.total_messages) * 100)
+                        : 0;
+                    const periodStr =
+                      rec.date_begin > 0
+                        ? new Date(rec.date_begin * 1000).toISOString().slice(0, 10)
+                        : rec.saved_at.slice(0, 10);
+                    return (
+                      <tr key={rec.id} className="hover:bg-surface-alt/50">
+                        <td className="px-3 py-2">
+                          <div className="font-mono font-semibold text-ink">{rec.domain}</div>
+                          <div className="text-[10px] text-ink-muted">
+                            {rec.org_name} · #{rec.report_id}
+                          </div>
+                        </td>
+                        <td className="px-3 py-2 font-mono text-[11px] text-ink-secondary">
+                          {periodStr}
+                        </td>
+                        <td className="px-3 py-2 text-right font-mono text-ink">
+                          {rec.total_messages.toLocaleString()}
+                        </td>
+                        <td className="px-3 py-2 text-right font-mono font-semibold">
+                          <span
+                            className={
+                              passPct >= 95
+                                ? "text-emerald-600 dark:text-emerald-400"
+                                : passPct >= 80
+                                  ? "text-amber-600 dark:text-amber-400"
+                                  : "text-rose-600 dark:text-rose-400"
+                            }
+                          >
+                            {passPct}%
+                          </span>
+                        </td>
+                        <td className="px-3 py-2 text-right font-mono text-[11px] text-ink-secondary">
+                          SPF {rec.spf_pass_count} · DKIM {rec.dkim_pass_count}
+                        </td>
+                        <td className="px-3 py-2 text-right">
+                          <div className="inline-flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => onInspectDomain(rec.domain)}
+                              className="rounded border border-line bg-surface-alt px-2 py-0.5 text-[11px] text-sky-700 hover:border-sky-500/40 dark:text-sky-300"
+                            >
+                              Inspect
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => void handleDeleteArchived(rec.id)}
+                              title="Delete archived report"
+                              className="rounded border border-line bg-surface-alt p-1 text-ink-muted hover:text-rose-600 dark:hover:text-rose-400"
+                            >
+                              <Trash2 className="h-3 w-3" />
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </>
+        )}
+      </div>
     </div>
   );
 }

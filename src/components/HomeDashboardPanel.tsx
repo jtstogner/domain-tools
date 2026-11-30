@@ -49,6 +49,7 @@ export interface HomeDashboardPanelProps {
   cacheCount: number;
   onOpenCommandPalette: () => void;
   onOpenWebhooks: () => void;
+  onOpenBackupSchedules?: () => void;
 }
 
 function isIpInput(raw: string): boolean {
@@ -71,6 +72,7 @@ export function HomeDashboardPanel({
   cacheCount,
   onOpenCommandPalette,
   onOpenWebhooks,
+  onOpenBackupSchedules,
 }: HomeDashboardPanelProps) {
   const [omnibox, setOmnibox] = useState("");
 
@@ -132,6 +134,16 @@ export function HomeDashboardPanel({
             </p>
           </div>
           <div className="flex items-center gap-2">
+            {onOpenBackupSchedules && (
+              <button
+                type="button"
+                onClick={onOpenBackupSchedules}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-surface-alt px-3 py-1.5 text-xs font-medium text-ink-secondary hover:border-sky-500/40 hover:text-ink"
+              >
+                <CalendarClock className="h-3.5 w-3.5 text-sky-600 dark:text-sky-400" />
+                Backup &amp; Schedules
+              </button>
+            )}
             <button
               type="button"
               onClick={onOpenWebhooks}
