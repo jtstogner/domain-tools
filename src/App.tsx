@@ -36,6 +36,7 @@ import {
   Server,
   Shield,
   ShieldAlert,
+  SlidersHorizontal,
   Sparkles,
   Sun,
   Trash2,
@@ -74,6 +75,7 @@ import { SecurityPanel } from "./components/SecurityPanel";
 import { SeoPanel } from "./components/SeoPanel";
 import { SiteAuditPanel } from "./components/SiteAuditPanel";
 import { SubdomainsPanel } from "./components/SubdomainsPanel";
+import { TicketExportModal } from "./components/TicketExportModal";
 import { TlsPanel } from "./components/TlsPanel";
 import { TyposquatPanel } from "./components/TyposquatPanel";
 import { UpdateModal } from "./components/UpdateModal";
@@ -105,6 +107,15 @@ import {
   saveSchedules,
   type ScheduledAuditJob,
 } from "./lib/schedules";
+import {
+  ALL_INSPECTOR_TABS,
+  applyTabPreset,
+  isTabVisible,
+  loadTabPrefs,
+  saveTabPrefs,
+  TAB_PRESETS,
+  type TabPreferences,
+} from "./lib/tabPrefs";
 import {
   buildOptionsKey,
   type CachedSubResults,
@@ -327,6 +338,9 @@ export function App() {
   const [ipScanTarget, setIpScanTarget] = useState<string>("");
   const [ipScanNonce, setIpScanNonce] = useState(0);
   const [clientReportOpen, setClientReportOpen] = useState(false);
+  const [ticketModalOpen, setTicketModalOpen] = useState(false);
+  const [tabPrefs, setTabPrefs] = useState<TabPreferences>(loadTabPrefs);
+  const [tabPrefsOpen, setTabPrefsOpen] = useState(false);
   const [webhooksModalOpen, setWebhooksModalOpen] = useState(false);
   const [backupModalOpen, setBackupModalOpen] = useState(false);
   const [schedules, setSchedules] = useState<ScheduledAuditJob[]>(loadSchedules);
@@ -382,6 +396,11 @@ export function App() {
     schedulesRef.current = next;
     setSchedules(next);
     saveSchedules(next);
+  }, []);
+
+  const updateTabPrefs = useCallback((next: TabPreferences) => {
+    setTabPrefs(next);
+    saveTabPrefs(next);
   }, []);
 
   const refreshCacheIndex = useCallback(() => {
@@ -855,20 +874,25 @@ export function App() {
 
   useEffect(() => {
     const TWELVE_HOURS_MS = 12 * 60 * 60 * 1000;
-    let lastChecked = 0;
-    try {
-      lastChecked = Number(
-        localStorage.getItem("domain_tools_last_update_check_v1") ?? "0",
-      );
-    } catch {
-      lastChecked = 0;
-    }
-    if (Date.now() - lastChecked >= TWELVE_HOURS_MS) {
-      const t = window.setTimeout(() => {
+    const checkIfDue = () => {
+      let lastChecked = 0;
+      try {
+        lastChecked = Number(
+          localStorage.getItem("domain_tools_last_update_check_v1") ?? "0",
+        );
+      } catch {
+        lastChecked = 0;
+      }
+      if (Date.now() - lastChecked >= TWELVE_HOURS_MS) {
         void runUpdateCheck(true);
-      }, 3000);
-      return () => window.clearTimeout(t);
-    }
+      }
+    };
+    const startupTimer = window.setTimeout(checkIfDue, 3000);
+    const intervalId = window.setInterval(checkIfDue, 30 * 60 * 1000);
+    return () => {
+      window.clearTimeout(startupTimer);
+      window.clearInterval(intervalId);
+    };
   }, [runUpdateCheck]);
 
   useEffect(() => {
@@ -1904,6 +1928,7 @@ export function App() {
                   seoReport={activeSubResults.seo}
                   perfReport={activeSubResults.perf}
                   onOpenClientReport={() => setClientReportOpen(true)}
+                  onOpenTicketExport={() => setTicketModalOpen(true)}
                   onNotify={notify}
                 />
               </div>
@@ -2204,7 +2229,8 @@ export function App() {
                     }`}
                   >
                     <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line pb-2">
-                      <div className="flex flex-wrap items-center gap-1">
+                      <div className="relative flex flex-wrap items-center gap-1">
+                        {isTabVisible(tabPrefs, "records", activeTab) && (
                         <button
                           type="button"
                           onClick={() => setActiveTab("records")}
@@ -2217,6 +2243,8 @@ export function App() {
                           <Database className="h-3.5 w-3.5" />
                           Records
                         </button>
+                        )}
+                        {isTabVisible(tabPrefs, "propagation", activeTab) && (
                         <button
                           type="button"
                           onClick={() => setActiveTab("propagation")}
@@ -2227,8 +2255,10 @@ export function App() {
                           }`}
                         >
                           <Activity className="h-3.5 w-3.5" />
-                          Propagation
+                          Propagation &amp; Geo
                         </button>
+                        )}
+                        {isTabVisible(tabPrefs, "trace", activeTab) && (
                         <button
                           type="button"
                           onClick={() => setActiveTab("trace")}
@@ -2241,6 +2271,8 @@ export function App() {
                           <Route className="h-3.5 w-3.5" />
                           DNS Trace
                         </button>
+                        )}
+                        {isTabVisible(tabPrefs, "security", activeTab) && (
                         <button
                           type="button"
                           onClick={() => setActiveTab("security")}
@@ -2253,6 +2285,8 @@ export function App() {
                           <Shield className="h-3.5 w-3.5" />
                           Email &amp; Security
                         </button>
+                        )}
+                        {isTabVisible(tabPrefs, "tls", activeTab) && (
                         <button
                           type="button"
                           onClick={() => setActiveTab("tls")}
@@ -2278,6 +2312,8 @@ export function App() {
                             </span>
                           )}
                         </button>
+                        )}
+                        {isTabVisible(tabPrefs, "network", activeTab) && (
                         <button
                           type="button"
                           onClick={() => setActiveTab("network")}
@@ -2288,13 +2324,15 @@ export function App() {
                           }`}
                         >
                           <Server className="h-3.5 w-3.5" />
-                          Network / IP
+                          Network / Map
                           {(report.network?.ips?.length ?? 0) > 0 && (
                             <span className="rounded-full bg-surface-alt px-1.5 py-0.2 font-mono text-[10px] text-ink-secondary">
                               {report.network.ips.length}
                             </span>
                           )}
                         </button>
+                        )}
+                        {isTabVisible(tabPrefs, "redirects", activeTab) && (
                         <button
                           type="button"
                           onClick={() => setActiveTab("redirects")}
@@ -2307,6 +2345,8 @@ export function App() {
                           <GitBranch className="h-3.5 w-3.5" />
                           Redirects
                         </button>
+                        )}
+                        {isTabVisible(tabPrefs, "health", activeTab) && (
                         <button
                           type="button"
                           onClick={() => setActiveTab("health")}
@@ -2332,6 +2372,8 @@ export function App() {
                             </span>
                           )}
                         </button>
+                        )}
+                        {isTabVisible(tabPrefs, "subdomains", activeTab) && (
                         <button
                           type="button"
                           onClick={() => setActiveTab("subdomains")}
@@ -2349,6 +2391,8 @@ export function App() {
                             </span>
                           )}
                         </button>
+                        )}
+                        {isTabVisible(tabPrefs, "typosquat", activeTab) && (
                         <button
                           type="button"
                           onClick={() => setActiveTab("typosquat")}
@@ -2361,6 +2405,8 @@ export function App() {
                           <ShieldAlert className="h-3.5 w-3.5" />
                           Lookalikes
                         </button>
+                        )}
+                        {isTabVisible(tabPrefs, "ports", activeTab) && (
                         <button
                           type="button"
                           onClick={() => setActiveTab("ports")}
@@ -2378,6 +2424,8 @@ export function App() {
                             </span>
                           )}
                         </button>
+                        )}
+                        {isTabVisible(tabPrefs, "whois", activeTab) && (
                         <button
                           type="button"
                           onClick={() => setActiveTab("whois")}
@@ -2388,8 +2436,10 @@ export function App() {
                           }`}
                         >
                           <FileSearch className="h-3.5 w-3.5" />
-                          WHOIS
+                          WHOIS &amp; Transfer
                         </button>
+                        )}
+                        {isTabVisible(tabPrefs, "website", activeTab) && (
                         <button
                           type="button"
                           onClick={() => setActiveTab("website")}
@@ -2407,6 +2457,8 @@ export function App() {
                             </span>
                           )}
                         </button>
+                        )}
+                        {isTabVisible(tabPrefs, "seo", activeTab) && (
                         <button
                           type="button"
                           onClick={() => setActiveTab("seo")}
@@ -2424,6 +2476,8 @@ export function App() {
                             </span>
                           )}
                         </button>
+                        )}
+                        {isTabVisible(tabPrefs, "performance", activeTab) && (
                         <button
                           type="button"
                           onClick={() => setActiveTab("performance")}
@@ -2441,6 +2495,8 @@ export function App() {
                             </span>
                           )}
                         </button>
+                        )}
+                        {isTabVisible(tabPrefs, "site-audit", activeTab) && (
                         <button
                           type="button"
                           onClick={() => setActiveTab("site-audit")}
@@ -2459,6 +2515,8 @@ export function App() {
                               </span>
                             )}
                         </button>
+                        )}
+                        {isTabVisible(tabPrefs, "analytics", activeTab) && (
                         <button
                           type="button"
                           onClick={() => setActiveTab("analytics")}
@@ -2478,6 +2536,8 @@ export function App() {
                             <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
                           )}
                         </button>
+                        )}
+                        {isTabVisible(tabPrefs, "diff", activeTab) && (
                         <button
                           type="button"
                           onClick={() => setActiveTab("diff")}
@@ -2488,8 +2548,10 @@ export function App() {
                           }`}
                         >
                           <FileDiff className="h-3.5 w-3.5" />
-                          DNS Diff
+                          DNS Diff &amp; Cutover
                         </button>
+                        )}
+                        {isTabVisible(tabPrefs, "zone", activeTab) && (
                         <button
                           type="button"
                           onClick={() => setActiveTab("zone")}
@@ -2500,8 +2562,87 @@ export function App() {
                           }`}
                         >
                           <FileCode2 className="h-3.5 w-3.5" />
-                          Zone Output
+                          Zone &amp; Sync
                         </button>
+                        )}
+
+                        <div className="relative">
+                          <button
+                            type="button"
+                            onClick={() => setTabPrefsOpen((v) => !v)}
+                            title="Customize Inspector Tabs & Role Presets"
+                            className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1.5 text-[11px] font-medium transition ${
+                              tabPrefs.preset !== "all"
+                                ? "border-sky-500/40 bg-sky-500/10 text-sky-700 dark:text-sky-300"
+                                : "border-line bg-surface-alt text-ink-muted hover:text-ink"
+                            }`}
+                          >
+                            <SlidersHorizontal className="h-3 w-3" />
+                            <span>Tabs</span>
+                          </button>
+
+                          {tabPrefsOpen && (
+                            <div className="absolute left-0 z-40 mt-1.5 w-72 rounded-xl border border-line-strong bg-surface p-3 shadow-2xl space-y-2.5">
+                              <div className="flex items-center justify-between border-b border-line pb-2">
+                                <span className="text-xs font-semibold text-ink">
+                                  Workspace Tab Presets
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => setTabPrefsOpen(false)}
+                                  className="text-ink-muted hover:text-ink"
+                                >
+                                  <X className="h-3.5 w-3.5" />
+                                </button>
+                              </div>
+                              <div className="grid grid-cols-2 gap-1.5">
+                                {TAB_PRESETS.map((p) => (
+                                  <button
+                                    key={p.id}
+                                    type="button"
+                                    onClick={() => updateTabPrefs(applyTabPreset(p.id))}
+                                    className={`rounded-lg border px-2 py-1.5 text-left text-[11px] transition ${
+                                      tabPrefs.preset === p.id
+                                        ? "border-sky-500 bg-sky-500/15 font-semibold text-sky-700 dark:text-sky-300"
+                                        : "border-line bg-surface-alt text-ink-secondary hover:text-ink"
+                                    }`}
+                                    title={p.description}
+                                  >
+                                    {p.label}
+                                  </button>
+                                ))}
+                              </div>
+                              <div className="max-h-48 space-y-1 overflow-y-auto border-t border-line pt-2 text-[11px]">
+                                {ALL_INSPECTOR_TABS.map((t) => {
+                                  const visible = !tabPrefs.hiddenTabs.includes(t.id);
+                                  return (
+                                    <label
+                                      key={t.id}
+                                      className="flex cursor-pointer items-center justify-between rounded px-1.5 py-0.5 hover:bg-surface-alt"
+                                    >
+                                      <span className="text-ink-secondary">{t.label}</span>
+                                      <input
+                                        type="checkbox"
+                                        checked={visible}
+                                        onChange={(e) => {
+                                          const checked = e.target.checked;
+                                          const nextHidden = checked
+                                            ? tabPrefs.hiddenTabs.filter((x) => x !== t.id)
+                                            : Array.from(new Set([...tabPrefs.hiddenTabs, t.id]));
+                                          updateTabPrefs({
+                                            preset: "custom",
+                                            hiddenTabs: nextHidden,
+                                          });
+                                        }}
+                                        className="accent-sky-500"
+                                      />
+                                    </label>
+                                  );
+                                })}
+                              </div>
+                            </div>
+                          )}
+                        </div>
                       </div>
 
                       <div className="flex flex-wrap items-center gap-2 font-mono text-xs text-ink-muted">
@@ -2656,7 +2797,22 @@ export function App() {
                     )}
 
                     {activeTab === "propagation" && (
-                      <PropagationView report={report} />
+                      <PropagationView
+                        report={report}
+                        initialGeoDns={activeSubResults.geoDns}
+                        onGeoDnsResult={(geoRes) => {
+                          setActiveSubResults((prev) => ({
+                            ...prev,
+                            geoDns: geoRes,
+                          }));
+                          void saveCachedSubResult(
+                            report.domain,
+                            "geoDns",
+                            geoRes,
+                          );
+                        }}
+                        onNotify={notify}
+                      />
                     )}
 
                     {activeTab === "trace" && (
@@ -2754,6 +2910,7 @@ export function App() {
                       (report.network ? (
                         <NetworkPanel
                           network={report.network}
+                          report={report}
                           defaultTarget={report.domain}
                           initialTraceroutes={activeSubResults.traceroute}
                           onTracerouteResult={(target, trRes) => {
@@ -2815,6 +2972,7 @@ export function App() {
                           seoReport={activeSubResults.seo}
                           perfReport={activeSubResults.perf}
                           complianceReport={activeSubResults.compliance}
+                          onOpenTicketExport={() => setTicketModalOpen(true)}
                           onNotify={notify}
                         />
                       ) : (
@@ -2905,6 +3063,8 @@ export function App() {
                         <WhoisPanel
                           whois={report.whois}
                           queriedTarget={report.domain}
+                          dnssec={report.security?.dnssec}
+                          nsCount={report.whois?.name_servers?.length ?? 0}
                           onNotify={notify}
                         />
                       ) : (
@@ -2975,6 +3135,7 @@ export function App() {
                         domain={report.domain}
                         initialCrawl={activeSubResults.crawl}
                         initialCompliance={activeSubResults.compliance}
+                        initialWellKnown={activeSubResults.wellKnown}
                         onCrawlResult={(crawlRes) => {
                           setActiveSubResults((prev) => ({
                             ...prev,
@@ -2991,6 +3152,17 @@ export function App() {
                             report.domain,
                             "compliance",
                             compRes,
+                          );
+                        }}
+                        onWellKnownResult={(wkRes) => {
+                          setActiveSubResults((prev) => ({
+                            ...prev,
+                            wellKnown: wkRes,
+                          }));
+                          void saveCachedSubResult(
+                            report.domain,
+                            "wellKnown",
+                            wkRes,
                           );
                         }}
                         onNotify={notify}
@@ -3063,6 +3235,18 @@ export function App() {
         />
       )}
 
+      {ticketModalOpen && report && (
+        <TicketExportModal
+          report={report}
+          seoReport={activeSubResults.seo}
+          perfReport={activeSubResults.perf}
+          complianceReport={activeSubResults.compliance}
+          crawlReport={activeSubResults.crawl}
+          onClose={() => setTicketModalOpen(false)}
+          onNotify={notify}
+        />
+      )}
+
       {webhooksModalOpen && (
         <WebhooksModal
           onClose={() => setWebhooksModalOpen(false)}
@@ -3079,6 +3263,7 @@ export function App() {
             updateWatchlist(loadWatchlist());
             updateWatchlistSettings(loadWatchlistSettings());
             setSchedules(loadSchedules());
+            setTabPrefs(loadTabPrefs());
             setHistory(loadHistory());
             void refreshAnalyticsDomains();
             void refreshAnalyticsAlerts();

@@ -295,6 +295,15 @@ impl AnalyticsDb {
             CREATE INDEX IF NOT EXISTS idx_dmarc_reports_domain
                 ON dmarc_reports (domain, date_begin ASC);
 
+            CREATE TABLE IF NOT EXISTS provider_credentials (
+                provider TEXT PRIMARY KEY,
+                label TEXT NOT NULL,
+                api_token TEXT NOT NULL,
+                secret_key TEXT,
+                extra_id TEXT,
+                updated_at TEXT NOT NULL
+            );
+
             CREATE INDEX IF NOT EXISTS idx_profiles_prop_date
                 ON visitor_profiles (property_id, activity_date);
             CREATE INDEX IF NOT EXISTS idx_profiles_domain_date
@@ -2036,6 +2045,107 @@ impl AnalyticsDb {
         Ok(())
     }
 
+    pub fn save_provider_credential(
+        &self,
+        provider: &str,
+        label: &str,
+        api_token: &str,
+        secret_key: Option<&str>,
+        extra_id: Option<&str>,
+    ) -> Result<crate::models::ProviderCredentialSummary, String> {
+        let prov = provider.trim().to_ascii_lowercase();
+        let lbl = if label.trim().is_empty() {
+            prov.clone()
+        } else {
+            label.trim().to_string()
+        };
+        let token = api_token.trim();
+        if prov.is_empty() || token.is_empty() {
+            return Err("Provider and API token/key are required.".to_string());
+        }
+        let sec = secret_key.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+        let extra = extra_id.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+        let now = Utc::now().to_rfc3339();
+        let conn = self.lock_conn()?;
+        conn.execute(
+            "INSERT INTO provider_credentials (provider, label, api_token, secret_key, extra_id, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+             ON CONFLICT(provider) DO UPDATE SET
+               label = excluded.label,
+               api_token = excluded.api_token,
+               secret_key = COALESCE(excluded.secret_key, provider_credentials.secret_key),
+               extra_id = excluded.extra_id,
+               updated_at = excluded.updated_at",
+            params![prov, lbl, token, sec, extra, now],
+        )
+        .map_err(|e| format!("Failed saving provider credential: {e}"))?;
+        Ok(crate::models::ProviderCredentialSummary {
+            provider: prov,
+            label: lbl,
+            has_token: true,
+            extra_id: extra,
+            updated_at: now,
+        })
+    }
+
+    pub fn list_provider_credentials(
+        &self,
+    ) -> Result<Vec<crate::models::ProviderCredentialSummary>, String> {
+        let conn = self.lock_conn()?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT provider, label, api_token, extra_id, updated_at
+                 FROM provider_credentials ORDER BY provider ASC",
+            )
+            .map_err(|e| format!("Failed listing provider credentials: {e}"))?;
+        let rows = stmt
+            .query_map([], |row| {
+                let token: String = row.get(2)?;
+                Ok(crate::models::ProviderCredentialSummary {
+                    provider: row.get(0)?,
+                    label: row.get(1)?,
+                    has_token: !token.trim().is_empty(),
+                    extra_id: row.get(3)?,
+                    updated_at: row.get(4)?,
+                })
+            })
+            .map_err(|e| format!("Failed mapping provider credentials: {e}"))?;
+        let mut out = Vec::new();
+        for item in rows {
+            out.push(item.map_err(|e| format!("Row error: {e}"))?);
+        }
+        Ok(out)
+    }
+
+    pub fn get_provider_credential_secret(
+        &self,
+        provider: &str,
+    ) -> Result<Option<(String, Option<String>, Option<String>)>, String> {
+        let prov = provider.trim().to_ascii_lowercase();
+        let conn = self.lock_conn()?;
+        let res = conn.query_row(
+            "SELECT api_token, secret_key, extra_id FROM provider_credentials WHERE provider = ?1",
+            params![prov],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        );
+        match res {
+            Ok(tuple) => Ok(Some(tuple)),
+            Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
+            Err(e) => Err(format!("Failed reading provider credential: {e}")),
+        }
+    }
+
+    pub fn delete_provider_credential(&self, provider: &str) -> Result<(), String> {
+        let prov = provider.trim().to_ascii_lowercase();
+        let conn = self.lock_conn()?;
+        conn.execute(
+            "DELETE FROM provider_credentials WHERE provider = ?1",
+            params![prov],
+        )
+        .map_err(|e| format!("Failed deleting provider credential: {e}"))?;
+        Ok(())
+    }
+
     pub fn export_backup_tables(&self) -> Result<serde_json::Value, String> {
         let webhooks = self.list_webhooks()?;
         let dmarc_reports = self.list_dmarc_reports(None, 500)?;
@@ -2105,11 +2215,37 @@ impl AnalyticsDb {
             }
         }
 
+        let mut provider_credentials = Vec::new();
+        {
+            let mut stmt = conn
+                .prepare(
+                    "SELECT provider, label, api_token, secret_key, extra_id, updated_at
+                     FROM provider_credentials",
+                )
+                .map_err(|e| format!("Failed reading provider_credentials for backup: {e}"))?;
+            let rows = stmt
+                .query_map([], |row| {
+                    Ok(serde_json::json!({
+                        "provider": row.get::<_, String>(0)?,
+                        "label": row.get::<_, String>(1)?,
+                        "api_token": row.get::<_, String>(2)?,
+                        "secret_key": row.get::<_, Option<String>>(3)?,
+                        "extra_id": row.get::<_, Option<String>>(4)?,
+                        "updated_at": row.get::<_, String>(5)?,
+                    }))
+                })
+                .map_err(|e| format!("Failed mapping provider_credentials backup: {e}"))?;
+            for r in rows {
+                provider_credentials.push(r.map_err(|e| format!("Row error: {e}"))?);
+            }
+        }
+
         Ok(serde_json::json!({
             "ga_domains": ga_domains,
             "webhooks": webhooks,
             "audit_snapshots": snapshots,
             "dmarc_reports": dmarc_reports,
+            "provider_credentials": provider_credentials,
         }))
     }
 
@@ -2205,6 +2341,29 @@ impl AnalyticsDb {
                     ],
                 )
                 .map_err(|e| format!("Failed restoring DMARC report: {e}"))?;
+                count += 1;
+            }
+        }
+
+        if let Some(arr) = data.get("provider_credentials").and_then(|v| v.as_array()) {
+            for item in arr {
+                let Some(prov) = item.get("provider").and_then(|v| v.as_str()) else { continue };
+                let Some(tok) = item.get("api_token").and_then(|v| v.as_str()) else { continue };
+                let lbl = item.get("label").and_then(|v| v.as_str()).unwrap_or(prov);
+                let sec = item.get("secret_key").and_then(|v| v.as_str());
+                let extra = item.get("extra_id").and_then(|v| v.as_str());
+                conn.execute(
+                    "INSERT INTO provider_credentials (provider, label, api_token, secret_key, extra_id, updated_at)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+                     ON CONFLICT(provider) DO UPDATE SET
+                       label = excluded.label,
+                       api_token = excluded.api_token,
+                       secret_key = excluded.secret_key,
+                       extra_id = excluded.extra_id,
+                       updated_at = excluded.updated_at",
+                    params![prov, lbl, tok, sec, extra, now],
+                )
+                .map_err(|e| format!("Failed restoring provider credential '{prov}': {e}"))?;
                 count += 1;
             }
         }
@@ -2510,5 +2669,33 @@ mod tests {
         assert_eq!(dlist.len(), 1);
         db.delete_dmarc_report(rep.id).unwrap();
         assert!(db.list_dmarc_reports(Some("example.com"), 50).unwrap().is_empty());
+    }
+
+    #[test]
+    fn test_provider_credentials_crud() {
+        let db = AnalyticsDb::open_in_memory().unwrap();
+        let saved = db
+            .save_provider_credential("Cloudflare", "Work CF", "cf-secret-token", None, Some("zone-123"))
+            .unwrap();
+        assert_eq!(saved.provider, "cloudflare");
+        assert!(saved.has_token);
+
+        let list = db.list_provider_credentials().unwrap();
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].label, "Work CF");
+
+        let secret = db.get_provider_credential_secret("cloudflare").unwrap().unwrap();
+        assert_eq!(secret.0, "cf-secret-token");
+        assert_eq!(secret.2.as_deref(), Some("zone-123"));
+
+        let backup = db.export_backup_tables().unwrap();
+        assert_eq!(backup["provider_credentials"].as_array().unwrap().len(), 1);
+
+        db.delete_provider_credential("cloudflare").unwrap();
+        assert!(db.list_provider_credentials().unwrap().is_empty());
+
+        let restored = db.import_backup_tables(&backup).unwrap();
+        assert!(restored >= 1);
+        assert_eq!(db.list_provider_credentials().unwrap().len(), 1);
     }
 }

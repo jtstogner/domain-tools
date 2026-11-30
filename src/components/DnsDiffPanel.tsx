@@ -9,10 +9,12 @@ import {
   GitCompare,
   Loader2,
   Plus,
+  Rocket,
   Trash2,
   Upload,
   XCircle,
 } from "lucide-react";
+import { MigrationCutoverPanel } from "./MigrationCutoverPanel";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { copyToClipboard, queryDnsOnly } from "../lib/api";
 import {
@@ -38,7 +40,7 @@ interface DnsDiffPanelProps {
   onNotify: (msg: string) => void;
 }
 
-type DiffPanelMode = "sites" | "rules";
+type DiffPanelMode = "sites" | "rules" | "cutover";
 type SiteFilterMode =
   | "all"
   | "differences"
@@ -320,12 +322,26 @@ export function DnsDiffPanel({
             <FileDiff className="h-3.5 w-3.5 text-sky-600 dark:text-sky-400" />
             Expected Rules &amp; Presets
           </button>
+          <button
+            type="button"
+            onClick={() => setDiffMode("cutover")}
+            className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition ${
+              diffMode === "cutover"
+                ? "bg-surface text-ink shadow-sm ring-1 ring-line"
+                : "text-ink-muted hover:text-ink"
+            }`}
+          >
+            <Rocket className="h-3.5 w-3.5 text-sky-600 dark:text-sky-400" />
+            Migration Cutover Watcher
+          </button>
         </div>
 
         <span className="text-[11px] text-ink-muted">
           {diffMode === "sites"
             ? "Compare DNS records side-by-side between two domains"
-            : "Verify live records against expected rules or provider presets"}
+            : diffMode === "cutover"
+              ? "Pre-cutover readiness checklist + live convergence tracker"
+              : "Verify live records against expected rules or provider presets"}
         </span>
       </div>
 
@@ -1043,6 +1059,14 @@ export function DnsDiffPanel({
         </>
       )}
         </>
+      )}
+
+      {diffMode === "cutover" && (
+        <MigrationCutoverPanel
+          report={report}
+          customResolver={customResolver}
+          onNotify={onNotify}
+        />
       )}
     </div>
   );

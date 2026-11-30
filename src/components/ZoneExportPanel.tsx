@@ -1,4 +1,4 @@
-import { Cloud, Copy, Download, FileCode2 } from "lucide-react";
+import { Cloud, Copy, Download, FileCode2, RefreshCw } from "lucide-react";
 import { useMemo, useState } from "react";
 import { copyToClipboard, saveExport } from "../lib/api";
 import {
@@ -9,6 +9,7 @@ import {
 } from "../lib/dnsIacExport";
 import { formatAsZoneFile } from "../lib/export";
 import type { DnsQueryReport } from "../types/dns";
+import { ProviderZoneSyncPanel } from "./ProviderZoneSyncPanel";
 
 interface ZoneExportPanelProps {
   report: DnsQueryReport;
@@ -50,6 +51,7 @@ export function ZoneExportPanel({
   selectedResolverId,
   onNotify,
 }: ZoneExportPanelProps) {
+  const [panelMode, setPanelMode] = useState<"export" | "sync">("export");
   const [format, setFormat] = useState<ExportFormat>("bind");
 
   const provider = useMemo(
@@ -92,8 +94,43 @@ export function ZoneExportPanel({
 
   return (
     <div className="space-y-3">
-      {/* Format Selector & Actions */}
-      <div className="overflow-hidden rounded-xl border border-line bg-surface">
+      <div className="inline-flex items-center rounded-lg border border-line bg-surface-alt p-0.5">
+        <button
+          type="button"
+          onClick={() => setPanelMode("export")}
+          className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition ${
+            panelMode === "export"
+              ? "bg-surface text-ink shadow-sm ring-1 ring-line"
+              : "text-ink-muted hover:text-ink"
+          }`}
+        >
+          <FileCode2 className="h-3.5 w-3.5 text-sky-600 dark:text-sky-400" />
+          Zone &amp; Terraform Export
+        </button>
+        <button
+          type="button"
+          onClick={() => setPanelMode("sync")}
+          className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition ${
+            panelMode === "sync"
+              ? "bg-surface text-ink shadow-sm ring-1 ring-line"
+              : "text-ink-muted hover:text-ink"
+          }`}
+        >
+          <RefreshCw className="h-3.5 w-3.5 text-sky-600 dark:text-sky-400" />
+          Provider Zone Sync (API)
+        </button>
+      </div>
+
+      {panelMode === "sync" ? (
+        <ProviderZoneSyncPanel
+          report={report}
+          selectedResolverId={selectedResolverId}
+          onNotify={onNotify}
+        />
+      ) : (
+        <>
+          {/* Format Selector & Actions */}
+          <div className="overflow-hidden rounded-xl border border-line bg-surface">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-surface-alt px-4 py-2.5">
           <div className="flex flex-wrap items-center gap-1.5">
             <FileCode2 className="mr-1 h-4 w-4 text-sky-600 dark:text-sky-400" />
@@ -147,6 +184,8 @@ export function ZoneExportPanel({
           {output}
         </pre>
       </div>
+        </>
+      )}
     </div>
   );
 }

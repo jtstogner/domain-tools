@@ -303,9 +303,47 @@ export function computeSocialMediaScore(
   };
 }
 
+export type SuggestionOwnerRole =
+  | "DNS Admin"
+  | "Web Dev"
+  | "Security / Infra"
+  | "Marketing / SEO";
+
+export function classifySuggestionRole(category: string): SuggestionOwnerRole {
+  const c = category.toLowerCase();
+  if (
+    c.includes("dns") ||
+    c.includes("email") ||
+    c.includes("spf") ||
+    c.includes("dmarc") ||
+    c.includes("dkim") ||
+    c.includes("registrar")
+  ) {
+    return "DNS Admin";
+  }
+  if (c.includes("seo") || c.includes("social")) {
+    return "Marketing / SEO";
+  }
+  if (
+    c.includes("security") ||
+    c.includes("tls") ||
+    c.includes("ssl") ||
+    c.includes("port") ||
+    c.includes("blacklist") ||
+    c.includes("privacy") ||
+    c.includes("sri") ||
+    c.includes("csp") ||
+    c.includes("network")
+  ) {
+    return "Security / Infra";
+  }
+  return "Web Dev";
+}
+
 export interface ReportSuggestionItem {
   severity: "critical" | "high" | "medium" | "low";
   category: string;
+  ownerRole?: SuggestionOwnerRole;
   title: string;
   detail: string;
   why?: string | null;
@@ -611,9 +649,14 @@ export function buildImprovementSuggestions(
     }
   }
 
-  return items.sort(
-    (a, b) => (SEVERITY_RANK[a.severity] ?? 9) - (SEVERITY_RANK[b.severity] ?? 9),
-  );
+  return items
+    .map((item) => ({
+      ...item,
+      ownerRole: item.ownerRole ?? classifySuggestionRole(item.category),
+    }))
+    .sort(
+      (a, b) => (SEVERITY_RANK[a.severity] ?? 9) - (SEVERITY_RANK[b.severity] ?? 9),
+    );
 }
 
 function summarizeCategories(checks: HealthCheckItem[]) {
@@ -1502,7 +1545,11 @@ export function formatExecutiveClientHtml(
   <table>
     <thead><tr><th>Type</th><th>Value(s)</th><th>TTL</th></tr></thead>
     <tbody>${recordRows}</tbody>
-  </table>`
+  </table>
+  <h2>Infrastructure Topology Overview</h2>
+  <div style="margin:8px 0 14px;border:1px solid #e2e8f0;border-radius:8px;padding:10px;background:#ffffff;">
+    ${renderTopologyMiniSvg(report)}
+  </div>`
       : ""
   }
 
@@ -1716,4 +1763,177 @@ export function formatPortfolioExecutiveHtml(
 </div>
 </body>
 </html>`;
+}
+
+export function renderTopologyMiniSvg(report: DnsQueryReport): string {
+  const firstOk =
+    report.resolvers.find((r) => r.status === "ok") ?? report.resolvers[0];
+  const byType = new Map<string, string[]>();
+  for (const res of firstOk?.results ?? []) {
+    byType.set(
+      res.record_type,
+      res.records.map((r) => r.value),
+    );
+  }
+  const nsList = (byType.get("NS") ?? []).slice(0, 2);
+  const aList = (byType.get("A") ?? []).slice(0, 2);
+  const mxList = (byType.get("MX") ?? []).slice(0, 2);
+  const ips = report.network.ips.slice(0, 2);
+
+  const box = (
+    x: number,
+    y: number,
+    w: number,
+    h: number,
+    title: string,
+    sub: string,
+    stroke = "#0284c7",
+  ) =>
+    `<g>
+      <rect x="${x}" y="${y}" width="${w}" height="${h}" rx="7" fill="#f8fafc" stroke="${stroke}" stroke-width="1.4" />
+      <text x="${x + 10}" y="${y + 18}" font-size="10.5" font-weight="700" fill="#0f172a" font-family="ui-sans-serif, system-ui, sans-serif">${escapeHtml(title)}</text>
+      <text x="${x + 10}" y="${y + 33}" font-size="9.5" fill="#475569" font-family="ui-monospace, monospace">${escapeHtml(sub)}</text>
+    </g>`;
+
+  const domainSub = `${report.whois.registrar ?? "Registrar N/A"} · ${report.health.grade} (${report.health.score}/100)`;
+  const nsSub = nsList.length > 0 ? nsList.join(", ") : "No NS records";
+  const webSub =
+    aList.length > 0
+      ? `${aList[0]}${ips[0]?.provider_name ? ` (${ips[0].provider_name})` : report.network.cdn_detected ? ` (${report.network.cdn_detected})` : ""}`
+      : "No A record";
+  const mailSub =
+    mxList.length > 0
+      ? `${mxList[0]} · DMARC: ${report.security.dmarc.status}`
+      : `No MX · SPF: ${report.security.spf.status}`;
+  const tlsValid = report.tls.status === "ok" && report.tls.chain_valid;
+
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 740 185" style="width:100%;height:auto;display:block;">
+    <line x1="190" y1="92" x2="265" y2="42" stroke="#94a3b8" stroke-width="1.3" />
+    <line x1="190" y1="92" x2="265" y2="142" stroke="#94a3b8" stroke-width="1.3" />
+    <line x1="465" y1="42" x2="520" y2="42" stroke="#94a3b8" stroke-width="1.3" />
+    <line x1="465" y1="142" x2="520" y2="142" stroke="#94a3b8" stroke-width="1.3" />
+    ${box(10, 68, 180, 48, report.domain.slice(0, 26), domainSub.slice(0, 30), "#0ea5e9")}
+    ${box(265, 18, 200, 48, "Authoritative NS & DNSSEC", nsSub.slice(0, 32), report.security.dnssec.status === "pass" ? "#059669" : "#d97706")}
+    ${box(265, 118, 200, 48, "Email & Transport", mailSub.slice(0, 32), report.security.dmarc.status === "pass" ? "#059669" : "#d97706")}
+    ${box(520, 18, 210, 48, `Web Origin / TLS (${tlsValid ? "Valid" : "Warn"})`, webSub.slice(0, 34), tlsValid ? "#059669" : "#e11d48")}
+    ${box(520, 118, 210, 48, `Ports & RBL (${report.ports.open_count} open)`, `${report.health.spam_status.toUpperCase()} · ${report.subdomains.total_found} sub(s)`, report.health.blacklists_listed > 0 ? "#e11d48" : "#0284c7")}
+  </svg>`;
+}
+
+function filterSuggestionsByRoles(
+  suggestions: ReportSuggestionItem[],
+  roles?: SuggestionOwnerRole[],
+): ReportSuggestionItem[] {
+  if (!roles || roles.length === 0) return suggestions;
+  const set = new Set(roles);
+  return suggestions.filter((s) =>
+    set.has(s.ownerRole ?? classifySuggestionRole(s.category)),
+  );
+}
+
+export function formatTicketsAsGitHubMarkdown(
+  domain: string,
+  suggestions: ReportSuggestionItem[],
+  roles?: SuggestionOwnerRole[],
+): string {
+  const filtered = filterSuggestionsByRoles(suggestions, roles);
+  if (filtered.length === 0) {
+    return `# ${domain} — No open remediation tickets for selected roles.\n`;
+  }
+  return [
+    `# Remediation Action Tickets — ${domain} (${filtered.length} issues)`,
+    "",
+    ...filtered.map((s, idx) => {
+      const role = s.ownerRole ?? classifySuggestionRole(s.category);
+      const pts = s.recoverablePoints ? ` (+${s.recoverablePoints} pts)` : "";
+      const steps = s.steps.map((st) => `- [ ] ${st}`).join("\n");
+      const snip = s.snippet
+        ? `\n\`\`\`\n${s.snippet}\n\`\`\`\n`
+        : "";
+      return `## [${s.severity.toUpperCase()}] #${idx + 1}: ${s.title}${pts}\n- **Owner:** \`${role}\` | **Category:** \`${s.category}\`\n- **Details:** ${s.detail}${s.why ? `\n- **Impact:** ${s.why}` : ""}\n\n### Remediation Checklist\n${steps}${snip}`;
+    }),
+  ].join("\n\n");
+}
+
+export function formatTicketsAsJiraMarkdown(
+  domain: string,
+  suggestions: ReportSuggestionItem[],
+  roles?: SuggestionOwnerRole[],
+): string {
+  const filtered = filterSuggestionsByRoles(suggestions, roles);
+  if (filtered.length === 0) {
+    return `h2. ${domain} — All selected audit checks clean\n`;
+  }
+  return [
+    `h1. Domain Remediation Plan — ${domain}`,
+    "",
+    ...filtered.map((s, idx) => {
+      const role = s.ownerRole ?? classifySuggestionRole(s.category);
+      const steps = s.steps.map((st) => `# ${st}`).join("\n");
+      const snip = s.snippet ? `\n{code}\n${s.snippet}\n{code}\n` : "";
+      return `h2. (${s.severity.toUpperCase()}) #${idx + 1}: ${s.title}\n*Owner:* ${role} | *Category:* ${s.category}\n*Description:* ${s.detail}\n\n${steps}${snip}`;
+    }),
+  ].join("\n\n");
+}
+
+export function formatTicketsAsLinearMarkdown(
+  domain: string,
+  suggestions: ReportSuggestionItem[],
+  roles?: SuggestionOwnerRole[],
+): string {
+  const filtered = filterSuggestionsByRoles(suggestions, roles);
+  const byRole = new Map<SuggestionOwnerRole, ReportSuggestionItem[]>();
+  for (const s of filtered) {
+    const role = s.ownerRole ?? classifySuggestionRole(s.category);
+    const arr = byRole.get(role) ?? [];
+    arr.push(s);
+    byRole.set(role, arr);
+  }
+  const lines: string[] = [`# ${domain} — Remediation Sprint Backlog`, ""];
+  for (const [role, list] of byRole.entries()) {
+    lines.push(`## Team: ${role} (${list.length})`);
+    for (const s of list) {
+      lines.push(`### [${s.severity.toUpperCase()}] ${s.title}`);
+      lines.push(s.detail);
+      for (const st of s.steps) {
+        lines.push(`- [ ] ${st}`);
+      }
+      if (s.snippet) {
+        lines.push("```", s.snippet, "```");
+      }
+      lines.push("");
+    }
+  }
+  return lines.join("\n");
+}
+
+export function formatActionPlanCsv(
+  domain: string,
+  suggestions: ReportSuggestionItem[],
+  roles?: SuggestionOwnerRole[],
+): string {
+  const filtered = filterSuggestionsByRoles(suggestions, roles);
+  const header = [
+    "domain",
+    "severity",
+    "owner_role",
+    "category",
+    "title",
+    "detail",
+    "steps",
+    "recoverable_points",
+  ].join(",");
+  const rows = filtered.map((s) =>
+    [
+      escapeCsvCell(domain),
+      escapeCsvCell(s.severity),
+      escapeCsvCell(s.ownerRole ?? classifySuggestionRole(s.category)),
+      escapeCsvCell(s.category),
+      escapeCsvCell(s.title),
+      escapeCsvCell(s.detail),
+      escapeCsvCell(s.steps.join(" | ")),
+      escapeCsvCell(s.recoverablePoints ?? 0),
+    ].join(","),
+  );
+  return [header, ...rows].join("\n") + "\n";
 }

@@ -162,16 +162,20 @@ export function CommandPalette({
     if (hasReport) {
       const tabs: [string, string, typeof Command][] = [
         ["records", "Tab: DNS Records", Globe2],
+        ["propagation", "Tab: Propagation & Global Geo-DNS (ECS)", Globe2],
+        ["trace", "Tab: DNS Delegation Trace", Activity],
+        ["network", "Tab: Network, RPKI & Topology Map", Activity],
+        ["whois", "Tab: WHOIS & Registrar Transfer Readiness", Globe2],
         ["health", "Tab: Domain Health & Remediation", Shield],
-        ["security", "Tab: Email Security (SPF/DKIM/DMARC)", Shield],
+        ["security", "Tab: Email Security (SPF/DKIM/DMARC/BIMI)", Shield],
         ["tls", "Tab: TLS & Certificates", Activity],
         ["website", "Tab: Website Stack & Cookies", Layers],
         ["seo", "Tab: SEO & Social Preview", SearchCheck],
         ["performance", "Tab: Performance & PageSpeed", Gauge],
-        ["site-audit", "Tab: Site Audit (Links, WCAG, Privacy, SRI, CSP)", ClipboardCheck],
+        ["site-audit", "Tab: Site Audit (Links, WCAG, Privacy, SRI, CSP, .well-known)", ClipboardCheck],
         ["analytics", "Tab: Site Analytics", BarChart3],
-        ["diff", "Tab: Diff & Snapshots", FileDiff],
-        ["zone", "Tab: Zone / IaC Export", Layers],
+        ["diff", "Tab: DNS Diff & Migration Cutover Watcher", FileDiff],
+        ["zone", "Tab: Zone / IaC Export & Provider Zone Sync", Layers],
       ];
       for (const [id, title, icon] of tabs) {
         items.push({
@@ -186,6 +190,15 @@ export function CommandPalette({
     }
 
     items.push(
+      {
+        id: "act-fleet-search",
+        section: "Actions",
+        title: "Open Cross-Fleet Domain Search & Filters",
+        subtitle: "Find all domains across Watchlist, Portfolios, and Cache",
+        keywords: "fleet search filter dmarc ssl portfolio",
+        icon: Search,
+        run: () => onSwitchWorkspace("watchlist"),
+      },
       {
         id: "act-webhooks",
         section: "Actions",

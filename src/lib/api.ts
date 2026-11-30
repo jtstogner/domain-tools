@@ -12,6 +12,7 @@ import type {
   DnsQueryReport,
   DnsTraceReport,
   EmailDeliverabilityAudit,
+  GeoDnsReport,
   IpDeepScanReport,
   LinkCrawlReport,
   MonitorProbeRequest,
@@ -20,6 +21,8 @@ import type {
   PerfHistoryPoint,
   PerformanceAuditReport,
   PortScanReport,
+  ProviderCredentialSummary,
+  ProviderZoneReport,
   QueryRequest,
   RedirectReport,
   RobotsFetchResult,
@@ -36,6 +39,7 @@ import type {
   WebhookDispatchResult,
   WebhookEndpoint,
   WebhookEndpointInput,
+  WellKnownPolicyReport,
 } from "../types/dns";
 
 function isTauriRuntime(): boolean {
@@ -361,6 +365,66 @@ export async function pickArchiveDirectory(): Promise<string | null> {
   if (!isTauriRuntime()) return null;
   const res = await open({ directory: true, multiple: false });
   return typeof res === "string" ? res : null;
+}
+
+export async function runGeoDnsQuery(
+  domain: string,
+  recordType: string,
+  customSubnet?: string | null,
+): Promise<GeoDnsReport> {
+  return invoke<GeoDnsReport>("run_geodns_query", {
+    domain,
+    recordType,
+    customSubnet: customSubnet?.trim() || null,
+  });
+}
+
+export async function inspectWellKnown(
+  target: string,
+): Promise<WellKnownPolicyReport> {
+  return invoke<WellKnownPolicyReport>("inspect_well_known", { target });
+}
+
+export async function providerFetchZone(
+  provider: string,
+  domain: string,
+  apiToken?: string,
+  secretKey?: string,
+  extraId?: string,
+): Promise<ProviderZoneReport> {
+  return invoke<ProviderZoneReport>("provider_fetch_zone", {
+    provider,
+    domain,
+    apiToken: apiToken?.trim() || null,
+    secretKey: secretKey?.trim() || null,
+    extraId: extraId?.trim() || null,
+  });
+}
+
+export async function providerSaveCredential(
+  provider: string,
+  label: string,
+  apiToken: string,
+  secretKey?: string,
+  extraId?: string,
+): Promise<ProviderCredentialSummary> {
+  return invoke<ProviderCredentialSummary>("provider_save_credential", {
+    provider,
+    label,
+    apiToken,
+    secretKey: secretKey?.trim() || null,
+    extraId: extraId?.trim() || null,
+  });
+}
+
+export async function providerListCredentials(): Promise<
+  ProviderCredentialSummary[]
+> {
+  return invoke<ProviderCredentialSummary[]>("provider_list_credentials");
+}
+
+export async function providerDeleteCredential(provider: string): Promise<void> {
+  return invoke<void>("provider_delete_credential", { provider });
 }
 
 export async function saveExport(

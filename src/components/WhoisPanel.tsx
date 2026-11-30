@@ -7,12 +7,14 @@ import {
   Copy,
   Globe,
   Info,
+  Lock,
   Server,
   Shield,
 } from "lucide-react";
-import { useState } from "react";
-import type { WhoisInfo } from "../types/dns";
+import { useMemo, useState } from "react";
+import type { DnssecCheck, WhoisInfo } from "../types/dns";
 import { copyToClipboard } from "../lib/api";
+import { evaluateTransferReadiness } from "../lib/transferReadiness";
 
 function formatDateDisplay(raw: string | null): string {
   if (!raw) return "—";
@@ -33,11 +35,23 @@ function cleanStatusLabel(status: string): { label: string; url: string | null }
 interface WhoisPanelProps {
   whois: WhoisInfo;
   queriedTarget: string;
+  dnssec?: DnssecCheck | null;
+  nsCount?: number;
   onNotify: (msg: string) => void;
 }
 
-export function WhoisPanel({ whois, queriedTarget, onNotify }: WhoisPanelProps) {
+export function WhoisPanel({
+  whois,
+  queriedTarget,
+  dnssec,
+  nsCount,
+  onNotify,
+}: WhoisPanelProps) {
   const [copied, setCopied] = useState(false);
+  const transfer = useMemo(
+    () => evaluateTransferReadiness(whois, dnssec, nsCount),
+    [whois, dnssec, nsCount],
+  );
 
   const handleCopyRaw = async () => {
     if (!whois.raw_text) return;
@@ -272,6 +286,61 @@ export function WhoisPanel({ whois, queriedTarget, onNotify }: WhoisPanelProps) 
               </div>
             )}
           </div>
+        </div>
+      </div>
+
+      {/* Transfer & Lock Readiness */}
+      <div className="rounded-xl border border-line bg-surface p-4 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Lock className="h-4 w-4 text-sky-600 dark:text-sky-400" />
+            <div>
+              <h3 className="text-xs font-semibold text-ink">
+                Registrar Transfer &amp; Lock Readiness ({transfer.score}/100)
+              </h3>
+              <p className="text-[11px] text-ink-muted">{transfer.summary}</p>
+            </div>
+          </div>
+          <span
+            className={`rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${
+              transfer.status === "ready"
+                ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+                : transfer.status === "action_required"
+                  ? "border-amber-500/40 bg-amber-500/15 text-amber-700 dark:text-amber-300"
+                  : "border-rose-500/40 bg-rose-500/15 text-rose-700 dark:text-rose-300"
+            }`}
+          >
+            {transfer.status === "ready"
+              ? "Ready to Transfer"
+              : transfer.status === "action_required"
+                ? "Action Required"
+                : "Transfer Blocked"}
+          </span>
+        </div>
+
+        <div className="grid gap-2 md:grid-cols-2">
+          {transfer.checks.map((chk) => (
+            <div
+              key={chk.id}
+              className="rounded-lg border border-line bg-canvas p-2.5 text-xs"
+            >
+              <div className="flex items-center justify-between gap-2 font-semibold text-ink">
+                <span>{chk.title}</span>
+                <span
+                  className={`rounded-full px-1.5 py-0.5 text-[10px] uppercase ${
+                    chk.status === "pass"
+                      ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+                      : chk.status === "warn"
+                        ? "bg-amber-500/15 text-amber-700 dark:text-amber-300"
+                        : "bg-rose-500/15 text-rose-700 dark:text-rose-300"
+                  }`}
+                >
+                  {chk.status}
+                </span>
+              </div>
+              <p className="mt-1 text-[11px] text-ink-muted">{chk.detail}</p>
+            </div>
+          ))}
         </div>
       </div>
 

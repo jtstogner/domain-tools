@@ -9,6 +9,7 @@ import {
   Clock,
   Download,
   FileText,
+  Filter,
   FolderKanban,
   History,
   Pause,
@@ -22,6 +23,7 @@ import {
 } from "lucide-react";
 import { type ChangeEvent, useMemo, useRef, useState } from "react";
 import { saveExport } from "../lib/api";
+import { FleetSearchPanel } from "./FleetSearchPanel";
 import { PortfoliosPanel } from "./PortfoliosPanel";
 import { RenewalCalendarPanel } from "./RenewalCalendarPanel";
 import { formatRelativeAge } from "../lib/domainCache";
@@ -56,7 +58,7 @@ interface WatchlistPanelProps {
   onNotify: (msg: string) => void;
 }
 
-type WatchlistSubTab = "domains" | "calendar" | "portfolios" | "alerts";
+type WatchlistSubTab = "domains" | "calendar" | "portfolios" | "fleet" | "alerts";
 
 function parseDomainsInput(raw: string): string[] {
   const parts = raw
@@ -568,6 +570,18 @@ export function WatchlistPanel({
         </button>
         <button
           type="button"
+          onClick={() => setSubTab("fleet")}
+          className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition ${
+            subTab === "fleet"
+              ? "bg-sky-500/15 text-sky-700 ring-1 ring-sky-500/30 dark:text-sky-300"
+              : "text-ink-muted hover:bg-surface-alt hover:text-ink"
+          }`}
+        >
+          <Filter className="h-3.5 w-3.5" />
+          Fleet Search
+        </button>
+        <button
+          type="button"
           onClick={() => setSubTab("alerts")}
           className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition ${
             subTab === "alerts"
@@ -1004,6 +1018,13 @@ export function WatchlistPanel({
       )}
       {subTab === "portfolios" && (
         <PortfoliosPanel
+          onInspectDomain={onInspectDomain}
+          onNotify={onNotify}
+        />
+      )}
+      {subTab === "fleet" && (
+        <FleetSearchPanel
+          watchlist={entries}
           onInspectDomain={onInspectDomain}
           onNotify={onNotify}
         />

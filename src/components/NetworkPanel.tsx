@@ -16,11 +16,13 @@ import {
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { copyToClipboard, runTraceroute } from "../lib/api";
-import type { NetworkReport, TracerouteReport } from "../types/dns";
+import type { DnsQueryReport, NetworkReport, TracerouteReport } from "../types/dns";
 import { CidrCalculator } from "./CidrCalculator";
+import { TopologyGraphPanel } from "./TopologyGraphPanel";
 
 interface NetworkPanelProps {
   network: NetworkReport;
+  report?: DnsQueryReport;
   defaultTarget: string;
   initialTraceroutes?: Record<string, TracerouteReport>;
   onTracerouteResult?: (target: string, report: TracerouteReport) => void;
@@ -30,13 +32,14 @@ interface NetworkPanelProps {
 
 export function NetworkPanel({
   network,
+  report,
   defaultTarget,
   initialTraceroutes,
   onTracerouteResult,
   onDeepScanIp,
   onNotify,
 }: NetworkPanelProps) {
-  const [subTab, setSubTab] = useState<"ips" | "cidr" | "traceroute">("ips");
+  const [subTab, setSubTab] = useState<"ips" | "topology" | "cidr" | "traceroute">("ips");
 
   // CIDR Calculator seed values
   const [cidrSeed, setCidrSeed] = useState<string>(
@@ -126,6 +129,18 @@ export function NetworkPanel({
         >
           <Server className="h-3.5 w-3.5 text-sky-600 dark:text-sky-400" />
           Domain IPs &amp; RPKI
+        </button>
+        <button
+          type="button"
+          onClick={() => setSubTab("topology")}
+          className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition ${
+            subTab === "topology"
+              ? "bg-surface text-ink shadow-sm ring-1 ring-line"
+              : "text-ink-muted hover:text-ink"
+          }`}
+        >
+          <Network className="h-3.5 w-3.5 text-sky-600 dark:text-sky-400" />
+          Topology Map
         </button>
         <button
           type="button"
@@ -507,6 +522,10 @@ export function NetworkPanel({
             </div>
           )}
         </div>
+      )}
+
+      {subTab === "topology" && report && (
+        <TopologyGraphPanel report={report} onNotify={onNotify} />
       )}
     </div>
   );

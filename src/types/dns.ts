@@ -1407,3 +1407,99 @@ export interface DmarcArchiveRecord extends DmarcArchiveInput {
   id: number;
   saved_at: string;
 }
+
+export interface GeoDnsRegionResult {
+  region_id: string;
+  region_label: string;
+  ecs_subnet: string;
+  status: "ok" | "empty" | "nxdomain" | "error" | string;
+  answers: string[];
+  ttls: number[];
+  latency_ms: number;
+  error: string | null;
+}
+
+export interface GeoDnsReport {
+  domain: string;
+  record_type: string;
+  queried_at: string;
+  divergent: boolean;
+  unique_answer_sets: number;
+  regions: GeoDnsRegionResult[];
+  summary: string;
+}
+
+export interface WellKnownFileResult {
+  path: string;
+  label: string;
+  found: boolean;
+  status_code: number | null;
+  content_type: string | null;
+  bytes: number;
+  summary: string;
+  issues: string[];
+  excerpt: string | null;
+}
+
+export interface SecurityTxtParsed {
+  found: boolean;
+  contacts: string[];
+  expires: string | null;
+  expired: boolean;
+  expiring_soon: boolean;
+  encryption: string[];
+  canonical: string[];
+  policy: string[];
+  pgp_signed: boolean;
+  issues: string[];
+}
+
+export interface AiBotPolicyItem {
+  bot: string;
+  vendor: string;
+  status: "allowed" | "blocked" | "unspecified" | string;
+  matched_rule: string | null;
+}
+
+export interface WellKnownPolicyReport {
+  domain: string;
+  final_origin: string;
+  fetched_at: string;
+  security_txt: SecurityTxtParsed;
+  files: WellKnownFileResult[];
+  ai_bots: AiBotPolicyItem[];
+  robots_found: boolean;
+  score: number;
+  grade: string;
+  error: string | null;
+}
+
+export interface ProviderRecordItem {
+  id: string;
+  record_type: string;
+  name: string;
+  value: string;
+  ttl: number;
+  proxied: boolean | null;
+  priority: number | null;
+}
+
+export interface ProviderZoneReport {
+  provider: string;
+  domain: string;
+  zone_id: string | null;
+  zone_name: string | null;
+  fetched_at: string;
+  record_count: number;
+  proxied_count: number;
+  records: ProviderRecordItem[];
+  error: string | null;
+}
+
+export interface ProviderCredentialSummary {
+  provider: string;
+  label: string;
+  has_token: boolean;
+  extra_id: string | null;
+  updated_at: string;
+}

@@ -1,8 +1,8 @@
 # Domain Tools
 
-> **v0.19.0** · Cross-platform desktop DNS, security posture, SEO & performance auditing, IP intelligence, watchlist & uptime monitoring, Google Analytics 4 & Search Console reporting suite built with **Tauri v2**, **React 19**, **TypeScript**, **Rust**, and **SQLite**.
+> **v0.20.0** · Cross-platform desktop DNS, security posture, SEO & performance auditing, IP intelligence, watchlist & uptime monitoring, Google Analytics 4 & Search Console reporting suite built with **Tauri v2**, **React 19**, **TypeScript**, **Rust**, and **SQLite**.
 
-[![Version](https://img.shields.io/badge/version-0.19.0-0ea5e9.svg)](https://github.com/jtstogner/domain-tools/releases)
+[![Version](https://img.shields.io/badge/version-0.20.0-0ea5e9.svg)](https://github.com/jtstogner/domain-tools/releases)
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
 [![Built with Tauri](https://img.shields.io/badge/Tauri-v2-FFC131.svg)](https://v2.tauri.app/)
 
@@ -16,29 +16,29 @@
 - **Unified Home Dashboard (`Home`):** Omnibox router (auto-dispatches domain lookups vs. IPv4/IPv6 Deep Scans), 4 live KPI cards, expiring SSL/domain summary, live GA4 site strip, recent alerts, and quick workspace launchers.
 - **Global Command Palette (`Ctrl+K` / `Cmd+K`):** Instant fuzzy launcher for workspaces, inspector tabs, watched/GA4/recent domains, omnibox lookups, theme cycling, webhook settings, GA4 sync, cache clear, and update checks.
 - **System Tray Mode:** Minimize to system tray on close (`Tray` toggle) with live active GA4 user & watchlist alert tooltip counts.
-- **GitHub Release Update Checker:** 12-hour throttled startup check & modal comparing installed semver against the latest release and selecting OS-specific installers.
+- **GitHub Release Update Checker:** Checks on startup (if 12h elapsed) and automatically re-checks every 12 hours while running, selecting OS-specific installers.
 
 ### 2. Domain Inspector
-- **Multi-Resolver DNS Queries:** Query 17+ record types (`A`, `AAAA`, `CNAME`, `MX`, `TXT`, `NS`, `SOA`, `CAA`, `SRV`, `HTTPS`, `SVCB`, `PTR`, `TLSA`, `SSHFP`, `NAPTR`, `DNSKEY`, `DS`) across Cloudflare, Google, Quad9, System DNS, **DoH**, **DoT**, or custom resolvers.
-- **Propagation & Recursive Delegation Trace:** Side-by-side propagation consensus matrix plus live iterative root → TLD → authoritative delegation tracing and nameserver SOA comparison.
+- **Multi-Resolver DNS Queries & Customizable Tab Presets:** Query 17+ record types (`A`, `AAAA`, `CNAME`, `MX`, `TXT`, `NS`, `SOA`, `CAA`, `SRV`, `HTTPS`, `SVCB`, `PTR`, `TLSA`, `SSHFP`, `NAPTR`, `DNSKEY`, `DS`) across Cloudflare, Google, Quad9, System DNS, **DoH**, **DoT**, or custom resolvers, with **role-based Tab Presets** (*All Tools*, *Agency & Client Audit*, *Infra & SecOps*, *DNS & Mail Ops*).
+- **Propagation, Global Geo-DNS (ECS) & Recursive Delegation Trace:** Side-by-side propagation consensus matrix, concurrent regional **EDNS Client Subnet (ECS)** Geo-DNS checks across 6 global regions (+ custom subnet), live iterative root → TLD → authoritative delegation tracing, and nameserver SOA comparison.
 - **Email & Transport Security Audit:** Recursive **SPF** lookup tree & SPF flattening, **DMARC** policy parsing, multi-selector **DKIM** verification, **DNSSEC** validation, **MTA-STS**, **TLS-RPT**, **BIMI SVG Tiny-PS** & VMC validation, **SPF IP DNSBL reputation** checks, **DANE/TLSA**, and live **SMTP STARTTLS / FCrDNS** deliverability probing (up to 6 MX hosts).
 - **SSL/TLS & Certificate Transparency:** Live handshake inspection, cipher suite & chain validation, SAN extraction, and `crt.sh` CT log issuance history matched against CAA policies.
-- **Domain Health, History Snapshots & Guided Remediation:** Automated 100-point health score (`A`–`F`), 10+ DNSBL spam checks, authoritative NS provider detection (Cloudflare, Route 53, GoDaddy, Namecheap, Google Cloud DNS, Azure, DigitalOcean, Vercel) with provider-specific remediation tips, **SQLite audit snapshots**, and **"Before vs. After"** client progress HTML report comparison.
-- **Deep Site Compliance & Link Audit (`Site Audit`):** Same-origin **Broken Link & Redirect Chain Spider**, **Accessibility (WCAG 2.1 AA)** checker, **Privacy, Third-Party Tracker & CMP/Consent** detector, **Subresource Integrity (SRI SHA-384)** generator & outdated JS library detector, and **Content Security Policy (CSP)** analyzer + starter policy builder.
+- **Domain Health, History Snapshots & Actionable Ticket Export:** Automated 100-point health score (`A`–`F`), 10+ DNSBL spam checks, authoritative NS provider detection with copyable remediation snippets, **SQLite audit snapshots**, **"Before vs. After"** client progress HTML comparison, and role-grouped ticket export (**GitHub Issues**, **Linear**, **Jira**, **CSV**).
+- **Deep Site Compliance, `.well-known` & AI Bot Policy (`Site Audit`):** Same-origin **Broken Link & Redirect Chain Spider**, **Accessibility (WCAG 2.1 AA)** checker, **Privacy, Third-Party Tracker & CMP/Consent** detector, **Subresource Integrity (SRI SHA-384)** generator & outdated JS library detector, **Content Security Policy (CSP)** analyzer + starter policy builder, RFC 9116 **`security.txt`**, `ads.txt`, AASA/AssetLinks, **`llms.txt`**, and **AI Crawler (`robots.txt`)** policy audits.
 - **SEO, Social Card Preview & Sitemap Inspector:** Canonical tags, robots/meta directives, `hreflang`, **JSON-LD** schema blocks, Google SERP & Facebook/X social preview cards, heading/image audit, and XML `sitemap.xml` sampler.
 - **Performance, Asset Weight & PageSpeed Insights:** HTML TTFB, Brotli/gzip compression, parser-blocking `<script>` detection, concurrent top asset sizing, optional **Google PageSpeed Insights v5** (Mobile Lighthouse scores & Core Web Vitals), and SQLite audit trend history.
-- **DNS IaC & Zone Export + Branded Executive Reports:** Export zones as **BIND**, **Cloudflare Import**, **Terraform (Cloudflare `cloudflare_record`)**, or **Terraform (AWS Route 53 `aws_route53_record`)**, or generate white-labeled HTML/Print-PDF executive audit reports (including site compliance & broken-link summaries).
-- **Network, Subdomains, Lookalikes, WHOIS & Website Stack:** ASN/BGP & **RPKI ROA** validation, passive subdomain discovery & dangling-CNAME takeover checks, lookalike/typosquatting scanner, TCP port banner probing, RDAP/WHOIS lookup, website tech fingerprinting, cookie/CORS/exposed-file hygiene, **HTTP/3 (Alt-Svc)** detection, **DNS Diff**, and per-domain **IndexedDB + LRU caching**.
+- **DNS IaC, Read-Only Provider Zone Sync & Branded Executive Reports:** Export zones as **BIND**, **Cloudflare Import**, or **Terraform HCL**, pull full authoritative zones via read-only API (**Cloudflare**, **AWS Route 53**, **DigitalOcean**) to uncover hidden/proxied origins vs. public DNS, and generate white-labeled HTML/Print-PDF executive audit reports with embedded **Infrastructure Topology Diagrams**.
+- **Network Topology Map, WHOIS Transfer Readiness, Subdomains, Lookalikes & Cutover Watcher:** Interactive SVG **Infrastructure Topology Map**, ASN/BGP & **RPKI ROA**, passive subdomain & dangling-CNAME takeover checks, lookalike scanner, TCP port probing, **Registrar Transfer & Lock Readiness** checks, **Migration Cutover Watcher** with pre-cutover TTL/DNSSEC checklist & live convergence tracking, website tech fingerprinting, **DNS Diff**, and per-domain **IndexedDB + LRU caching**.
 
 ### 3. IP Deep Scan
 - Inspect any IPv4 or IPv6 literal (automatically routed from the main query bar or 1-click links in Network/Utilities tabs).
 - Aggregates **PTR / FCrDNS**, **ASN / BGP prefix & RPKI ROA**, **RDAP** ownership/abuse contacts, geolocation, Tor exit & **DNSBL** reputation, **Shodan InternetDB** open ports/CVEs/tags, live TCP port & banner probing, TLS certificate inspection, HTTP/HTTPS header probes, and synthesized security posture findings.
 
-### 4. Watchlist, Portfolios, Renewal Calendar & Webhooks
+### 4. Watchlist, Portfolios, Fleet Search, Renewal Calendar & Webhooks
 - **Watchlist & Drift Monitoring:** Save domains with per-domain check intervals (`1m`–`24h`), pause controls, and drift tracking across `A`/`AAAA`/`MX`/`NS` records, SSL validity & expiry, SPF/DMARC/DNSSEC posture, registrar/WHOIS expiry, and HTTP status.
-- **Client Portfolios:** Organize client domains into portfolios with batch fleet auditing and white-labeled `.html` Executive Rollup exports.
+- **Client Portfolios & Cross-Fleet Search (`Fleet Search`):** Organize client domains into portfolios with `.html` Executive Rollups, and query across Watchlist, Portfolios, and cached reports with instant filters (`DMARC != reject`, `SSL < 30d`, `Risky Ports`, `DNSSEC Unsigned`, provider hints).
 - **Renewal & Expiration Calendar (`.ics` Export):** Monthly calendar + urgency timeline unifying SSL certificate and domain WHOIS expiration dates across watched and cached domains with one-click `.ics` calendar export.
-- **Webhook Alert Destinations & Scheduled Archiving / Encrypted Backup:** Push real-time Watchlist drift, Uptime down, GA4 flagged-page, scheduled audit, and visitor arrival events to **Slack**, **Discord**, **Microsoft Teams**, **ntfy.sh**, or generic JSON webhooks; configure automated scheduled audit archiving (HTML/Markdown) and PBKDF2-SHA256 + AES-256-GCM password-encrypted `.dtbackup` export/restore.
+- **Webhook Alert Destinations & Scheduled Archiving / Encrypted Backup:** Push real-time Watchlist drift, Uptime down, GA4 flagged-page, cutover convergence, scheduled audit, and visitor arrival events to **Slack**, **Discord**, **Microsoft Teams**, **ntfy.sh**, or generic JSON webhooks; configure automated scheduled audit archiving (HTML/Markdown) and PBKDF2-SHA256 + AES-256-GCM password-encrypted `.dtbackup` export/restore.
 
 ### 5. Google Analytics 4 (GA4) & Search Console Reporting
 - **Per-Domain Auth Saved to SQLite:** Paste your Google Cloud Service Account JSON contents (or load a `.json` file) and numeric GA4 Property ID per domain in **Settings & Auth JSON**, verify with **Test Connection**, and store in local `analytics.db` (`rusqlite` bundled).

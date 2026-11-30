@@ -12,12 +12,13 @@ use crate::dns;
 use crate::models::{
     AuditSnapshotInput, AuditSnapshotRecord, BulkDomainResult, CtHistoryReport,
     DmarcArchiveInput, DmarcArchiveRecord, DnsOnlyResult, DnsQueryReport, DnsTraceReport,
-    EmailDeliverabilityAudit, IpDeepScanReport, LinkCrawlReport, MonitorProbeRequest,
+    EmailDeliverabilityAudit, GeoDnsReport, IpDeepScanReport, LinkCrawlReport, MonitorProbeRequest,
     MonitorProbeResult, PemDecodeReport, PerfHistoryPoint, PerformanceAuditReport, PortScanReport,
-    QueryRequest, RedirectReport, RobotsFetchResult, SecurityReport, SeoAuditReport,
-    SiteComplianceReport, SmtpDeliverabilityReport, StandaloneDnsblReport, TldAvailabilityReport,
-    TlsReport, TracerouteReport, TyposquatReport, UptimeHistoryReport, WebhookDispatchResult,
-    WebhookEndpoint, WebhookEndpointInput,
+    ProviderCredentialSummary, ProviderZoneReport, QueryRequest, RedirectReport, RobotsFetchResult,
+    SecurityReport, SeoAuditReport, SiteComplianceReport, SmtpDeliverabilityReport,
+    StandaloneDnsblReport, TldAvailabilityReport, TlsReport, TracerouteReport, TyposquatReport,
+    UptimeHistoryReport, WebhookDispatchResult, WebhookEndpoint, WebhookEndpointInput,
+    WellKnownPolicyReport,
 };
 
 #[tauri::command]
@@ -652,4 +653,103 @@ pub async fn write_archive_report(
     content: String,
 ) -> Result<String, String> {
     crate::backup::write_archive_report(&dir_path, &filename, &content)
+}
+
+#[tauri::command]
+pub async fn run_geodns_query(
+    domain: String,
+    record_type: String,
+    custom_subnet: Option<String>,
+) -> Result<GeoDnsReport, String> {
+    Ok(crate::dns::geodns::run_geodns_query(
+        &domain,
+        &record_type,
+        custom_subnet.as_deref(),
+    )
+    .await)
+}
+
+#[tauri::command]
+pub async fn inspect_well_known(target: String) -> Result<WellKnownPolicyReport, String> {
+    Ok(crate::dns::wellknown::inspect_well_known(&target).await)
+}
+
+#[tauri::command]
+pub async fn provider_fetch_zone(
+    state: State<'_, AnalyticsState>,
+    provider: String,
+    domain: String,
+    api_token: Option<String>,
+    secret_key: Option<String>,
+    extra_id: Option<String>,
+) -> Result<ProviderZoneReport, String> {
+    let mut token = api_token
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    let mut secret = secret_key
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    let mut extra = extra_id
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+
+    if token.is_none() {
+        if let Some((saved_tok, saved_sec, saved_extra)) =
+            state.db.get_provider_credential_secret(&provider)?
+        {
+            token = Some(saved_tok);
+            if secret.is_none() {
+                secret = saved_sec;
+            }
+            if extra.is_none() {
+                extra = saved_extra;
+            }
+        }
+    }
+
+    let resolved_token = token.ok_or_else(|| {
+        format!("No API token provided or saved for provider '{provider}'.")
+    })?;
+
+    crate::dns::provider_sync::fetch_provider_zone(
+        &provider,
+        &domain,
+        &resolved_token,
+        secret.as_deref(),
+        extra.as_deref(),
+    )
+    .await
+}
+
+#[tauri::command]
+pub async fn provider_save_credential(
+    state: State<'_, AnalyticsState>,
+    provider: String,
+    label: String,
+    api_token: String,
+    secret_key: Option<String>,
+    extra_id: Option<String>,
+) -> Result<ProviderCredentialSummary, String> {
+    state.db.save_provider_credential(
+        &provider,
+        &label,
+        &api_token,
+        secret_key.as_deref(),
+        extra_id.as_deref(),
+    )
+}
+
+#[tauri::command]
+pub async fn provider_list_credentials(
+    state: State<'_, AnalyticsState>,
+) -> Result<Vec<ProviderCredentialSummary>, String> {
+    state.db.list_provider_credentials()
+}
+
+#[tauri::command]
+pub async fn provider_delete_credential(
+    state: State<'_, AnalyticsState>,
+    provider: String,
+) -> Result<(), String> {
+    state.db.delete_provider_credential(&provider)
 }

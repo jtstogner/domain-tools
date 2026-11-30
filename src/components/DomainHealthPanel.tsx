@@ -2,6 +2,7 @@ import {
   AlertTriangle,
   Check,
   CheckCircle2,
+  CheckSquare,
   ChevronDown,
   ChevronRight,
   Copy,
@@ -202,6 +203,7 @@ interface DomainHealthPanelProps {
   seoReport?: SeoAuditReport | null;
   perfReport?: PerformanceAuditReport | null;
   complianceReport?: SiteComplianceReport | null;
+  onOpenTicketExport?: () => void;
   onNotify: (msg: string) => void;
 }
 
@@ -211,6 +213,7 @@ export function DomainHealthPanel({
   seoReport,
   perfReport,
   complianceReport,
+  onOpenTicketExport,
   onNotify,
 }: DomainHealthPanelProps) {
   const [checkFilter, setCheckFilter] = useState<"all" | "fix" | "pass">("all");
@@ -357,6 +360,16 @@ export function DomainHealthPanel({
                 <Globe className="h-3 w-3 text-emerald-600 dark:text-emerald-400" />
                 Export .html
               </button>
+              {onOpenTicketExport && (
+                <button
+                  type="button"
+                  onClick={onOpenTicketExport}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-line-strong bg-surface-alt px-2.5 py-1 text-[11px] font-medium text-ink-secondary hover:border-sky-500/50 hover:text-ink"
+                >
+                  <CheckSquare className="h-3 w-3 text-sky-600 dark:text-sky-400" />
+                  Export Tickets
+                </button>
+              )}
             </div>
           </div>
         </div>

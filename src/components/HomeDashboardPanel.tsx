@@ -12,7 +12,6 @@ import {
   ListChecks,
   Lock,
   Radar,
-  Radio,
   Search,
   Webhook,
   Wrench,
@@ -450,8 +449,8 @@ export function HomeDashboardPanel({
               [
                 ["inspector", "Domain Inspector", Globe2],
                 ["ip-scan", "IP Deep Scan", Radar],
-                ["bulk", "Bulk Checker", ListChecks],
-                ["monitor", "Live Monitor", Radio],
+                ["bulk", "Bulk & Compare", ListChecks],
+                ["watchlist", "Fleet & Watchlist", Bookmark],
                 ["analytics", "GA4 & GSC", BarChart3],
                 ["utilities", "Utilities", Wrench],
               ] as const

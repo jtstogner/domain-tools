@@ -1,4 +1,5 @@
 import {
+  CheckSquare,
   ChevronDown,
   Copy,
   Download,
@@ -30,6 +31,7 @@ interface ExportMenuProps {
   seoReport?: SeoAuditReport | null;
   perfReport?: PerformanceAuditReport | null;
   onOpenClientReport?: () => void;
+  onOpenTicketExport?: () => void;
   onNotify: (msg: string) => void;
 }
 
@@ -39,6 +41,7 @@ export function ExportMenu({
   seoReport,
   perfReport,
   onOpenClientReport,
+  onOpenTicketExport,
   onNotify,
 }: ExportMenuProps) {
   const [open, setOpen] = useState(false);
@@ -129,6 +132,19 @@ export function ExportMenu({
                 <FileBadge className="h-3.5 w-3.5 text-sky-600 dark:text-sky-400" />
                 Branded Client Report (HTML / PDF)...
               </button>
+              {onOpenTicketExport && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOpen(false);
+                    onOpenTicketExport();
+                  }}
+                  className="flex w-full items-center gap-2.5 px-3.5 py-2 text-left text-xs font-medium text-ink-secondary hover:bg-surface-alt hover:text-ink"
+                >
+                  <CheckSquare className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
+                  Export Issues / Tickets (GitHub, Jira, CSV)...
+                </button>
+              )}
               <div className="my-1 border-t border-line" />
             </>
           )}

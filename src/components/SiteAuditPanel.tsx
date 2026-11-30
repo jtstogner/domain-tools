@@ -1,10 +1,12 @@
 import {
   Accessibility,
   AlertTriangle,
+  Bot,
   CheckCircle2,
   ClipboardCheck,
   Copy,
   Eye,
+  FileCheck2,
   Link2,
   Loader2,
   Play,
@@ -15,20 +17,33 @@ import { useEffect, useState } from "react";
 import {
   copyToClipboard,
   crawlSiteLinks,
+  inspectWellKnown,
   runSiteComplianceAudit,
 } from "../lib/api";
-import type { LinkCrawlReport, SiteComplianceReport } from "../types/dns";
+import type {
+  LinkCrawlReport,
+  SiteComplianceReport,
+  WellKnownPolicyReport,
+} from "../types/dns";
 
 interface SiteAuditPanelProps {
   domain: string;
   initialCrawl?: LinkCrawlReport;
   initialCompliance?: SiteComplianceReport;
+  initialWellKnown?: WellKnownPolicyReport;
   onCrawlResult: (res: LinkCrawlReport) => void;
   onComplianceResult: (res: SiteComplianceReport) => void;
+  onWellKnownResult?: (res: WellKnownPolicyReport) => void;
   onNotify: (msg: string) => void;
 }
 
-type AuditSubView = "overview" | "links" | "a11y" | "privacy" | "sri_csp";
+type AuditSubView =
+  | "overview"
+  | "links"
+  | "a11y"
+  | "privacy"
+  | "sri_csp"
+  | "wellknown";
 
 function gradePill(grade: string): string {
   switch (grade) {
@@ -47,14 +62,19 @@ export function SiteAuditPanel({
   domain,
   initialCrawl,
   initialCompliance,
+  initialWellKnown,
   onCrawlResult,
   onComplianceResult,
+  onWellKnownResult,
   onNotify,
 }: SiteAuditPanelProps) {
   const [subView, setSubView] = useState<AuditSubView>("overview");
   const [crawl, setCrawl] = useState<LinkCrawlReport | undefined>(initialCrawl);
   const [compliance, setCompliance] = useState<SiteComplianceReport | undefined>(
     initialCompliance,
+  );
+  const [wellKnown, setWellKnown] = useState<WellKnownPolicyReport | undefined>(
+    initialWellKnown,
   );
   const [maxLinks, setMaxLinks] = useState(35);
   const [computeSri, setComputeSri] = useState(true);
@@ -66,22 +86,26 @@ export function SiteAuditPanel({
   useEffect(() => {
     setCrawl(initialCrawl);
     setCompliance(initialCompliance);
-  }, [domain, initialCrawl, initialCompliance]);
+    setWellKnown(initialWellKnown);
+  }, [domain, initialCrawl, initialCompliance, initialWellKnown]);
 
   const handleRunAll = async () => {
     if (!domain) return;
     setLoading(true);
     try {
-      const [cRes, compRes] = await Promise.all([
+      const [cRes, compRes, wkRes] = await Promise.all([
         crawlSiteLinks(domain, maxLinks),
         runSiteComplianceAudit(domain, computeSri),
+        inspectWellKnown(domain),
       ]);
       setCrawl(cRes);
       setCompliance(compRes);
+      setWellKnown(wkRes);
       onCrawlResult(cRes);
       onComplianceResult(compRes);
+      onWellKnownResult?.(wkRes);
       onNotify(
-        `Site audit complete for ${domain}: Compliance ${compRes.overall_grade} · Links ${cRes.grade}`,
+        `Site audit complete for ${domain}: Compliance ${compRes.overall_grade} · Links ${cRes.grade} · Policy ${wkRes.grade}`,
       );
     } catch (err) {
       onNotify(`Site audit failed: ${String(err)}`);
@@ -197,9 +221,9 @@ export function SiteAuditPanel({
         </div>
       </div>
 
-      {!crawl && !compliance ? (
+      {!crawl && !compliance && !wellKnown ? (
         <div className="rounded-xl border border-dashed border-line bg-surface p-8 text-center text-xs text-ink-muted">
-          Click <strong>Run Full Site Audit</strong> above to run the Broken Link Spider, WCAG Accessibility check, Privacy &amp; Tracker audit, and SRI/CSP generator for {domain}.
+          Click <strong>Run Full Site Audit</strong> above to run the Broken Link Spider, WCAG Accessibility check, Privacy &amp; Tracker audit, SRI/CSP generator, and .well-known / AI Bot Policy inspector for {domain}.
         </div>
       ) : (
         <>
@@ -212,6 +236,7 @@ export function SiteAuditPanel({
                 ["a11y", `Accessibility (${compliance?.accessibility.grade ?? "—"})`, Accessibility],
                 ["privacy", `Privacy (${compliance?.privacy.grade ?? "—"})`, Eye],
                 ["sri_csp", `SRI & CSP (${compliance?.csp.grade ?? "—"})`, Shield],
+                ["wellknown", `.well-known & AI Bots (${wellKnown?.grade ?? "—"})`, FileCheck2],
               ] as const
             ).map(([id, label, Icon]) => (
               <button
@@ -306,6 +331,26 @@ export function SiteAuditPanel({
                     </div>
                   </button>
                 </>
+              )}
+
+              {wellKnown && (
+                <button
+                  type="button"
+                  onClick={() => setSubView("wellknown")}
+                  className="rounded-xl border border-line bg-surface p-4 text-left hover:border-sky-500/40 sm:col-span-2 lg:col-span-4"
+                >
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] font-medium text-ink-muted">
+                      .well-known &amp; AI Crawler Policy (security.txt, ads.txt, llms.txt, robots.txt)
+                    </span>
+                    <span className={`rounded border px-1.5 py-0.5 font-mono text-xs font-bold ${gradePill(wellKnown.grade)}`}>
+                      {wellKnown.grade} ({wellKnown.score}/100)
+                    </span>
+                  </div>
+                  <div className="mt-1.5 text-[11px] text-ink-secondary">
+                    security.txt: {wellKnown.security_txt.found ? "Present" : "Missing"} · Policy files found: {wellKnown.files.filter((f) => f.found).length}/{wellKnown.files.length} · AI crawlers blocked: {wellKnown.ai_bots.filter((b) => b.status === "blocked").length}/{wellKnown.ai_bots.length}
+                  </div>
+                </button>
               )}
             </div>
           )}
@@ -544,6 +589,144 @@ export function SiteAuditPanel({
                   </table>
                 </div>
               )}
+            </div>
+          )}
+
+          {subView === "wellknown" && wellKnown && (
+            <div className="space-y-4">
+              {/* RFC 9116 security.txt summary */}
+              <div className="rounded-xl border border-line bg-surface p-4 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="text-xs font-semibold text-ink">
+                      RFC 9116 security.txt &amp; Policy Endpoints ({wellKnown.grade} · {wellKnown.score}/100)
+                    </h3>
+                    <p className="text-[11px] text-ink-muted">
+                      Origin: {wellKnown.final_origin}
+                    </p>
+                  </div>
+                  <span
+                    className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
+                      wellKnown.security_txt.found &&
+                      !wellKnown.security_txt.expired
+                        ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+                        : "bg-amber-500/15 text-amber-700 dark:text-amber-300"
+                    }`}
+                  >
+                    {wellKnown.security_txt.found
+                      ? wellKnown.security_txt.expired
+                        ? "security.txt Expired"
+                        : wellKnown.security_txt.pgp_signed
+                          ? "security.txt PGP Signed"
+                          : "security.txt Present"
+                      : "security.txt Missing"}
+                  </span>
+                </div>
+
+                {wellKnown.security_txt.contacts.length > 0 && (
+                  <div className="text-[11px] text-ink-secondary">
+                    Contacts:{" "}
+                    <span className="font-mono text-ink">
+                      {wellKnown.security_txt.contacts.join(", ")}
+                    </span>
+                  </div>
+                )}
+
+                {wellKnown.security_txt.issues.length > 0 && (
+                  <ul className="space-y-0.5 text-[11px] text-amber-700 dark:text-amber-300">
+                    {wellKnown.security_txt.issues.map((iss, idx) => (
+                      <li key={idx}>• {iss}</li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+
+              {/* .well-known & policy files grid */}
+              <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-3">
+                {wellKnown.files.map((f) => (
+                  <div
+                    key={f.path}
+                    className="rounded-xl border border-line bg-surface p-3.5 text-xs space-y-1.5"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <div className="font-semibold text-ink">{f.label}</div>
+                        <div className="font-mono text-[10px] text-ink-muted">
+                          {f.path}
+                        </div>
+                      </div>
+                      <span
+                        className={`rounded-full px-2 py-0.5 font-mono text-[10px] font-semibold ${
+                          f.found
+                            ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+                            : "bg-surface-alt text-ink-muted"
+                        }`}
+                      >
+                        {f.found ? `HTTP ${f.status_code ?? 200}` : "Missing"}
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-ink-secondary">{f.summary}</p>
+                    {f.issues.map((iss, i) => (
+                      <p key={i} className="text-[11px] text-amber-700 dark:text-amber-300">
+                        • {iss}
+                      </p>
+                    ))}
+                  </div>
+                ))}
+              </div>
+
+              {/* AI Bot Policy Table */}
+              <div className="overflow-hidden rounded-xl border border-line bg-surface">
+                <div className="flex items-center justify-between border-b border-line bg-surface-alt px-4 py-2.5 text-xs">
+                  <span className="flex items-center gap-1.5 font-semibold text-ink">
+                    <Bot className="h-3.5 w-3.5 text-sky-600 dark:text-sky-400" />
+                    AI Crawler Policies (robots.txt)
+                  </span>
+                  <span className="text-[11px] text-ink-muted">
+                    {wellKnown.robots_found
+                      ? "Parsed from /robots.txt"
+                      : "No /robots.txt found"}
+                  </span>
+                </div>
+                <table className="w-full border-collapse text-left text-xs">
+                  <thead>
+                    <tr className="border-b border-line bg-canvas text-[11px] font-semibold uppercase tracking-wider text-ink-muted">
+                      <th className="px-4 py-2">Crawler User-Agent</th>
+                      <th className="px-4 py-2">Vendor / Purpose</th>
+                      <th className="px-4 py-2">Policy Status</th>
+                      <th className="px-4 py-2">Matched Directive</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-line">
+                    {wellKnown.ai_bots.map((b) => (
+                      <tr key={b.bot} className="hover:bg-surface-alt/50">
+                        <td className="px-4 py-2 font-mono font-semibold text-ink">
+                          {b.bot}
+                        </td>
+                        <td className="px-4 py-2 text-ink-secondary">
+                          {b.vendor}
+                        </td>
+                        <td className="px-4 py-2">
+                          <span
+                            className={`rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase ${
+                              b.status === "blocked"
+                                ? "bg-rose-500/15 text-rose-700 dark:text-rose-300"
+                                : b.status === "allowed"
+                                  ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+                                  : "bg-surface-alt text-ink-muted"
+                            }`}
+                          >
+                            {b.status}
+                          </span>
+                        </td>
+                        <td className="px-4 py-2 font-mono text-[11px] text-ink-muted">
+                          {b.matched_rule ?? "—"}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             </div>
           )}
         </>

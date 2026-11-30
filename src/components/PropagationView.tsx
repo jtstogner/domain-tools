@@ -1,5 +1,7 @@
-import { CheckCircle2, AlertTriangle, MinusCircle, XCircle, Server } from "lucide-react";
-import type { DnsQueryReport, PropagationRow } from "../types/dns";
+import { CheckCircle2, AlertTriangle, Globe, MinusCircle, XCircle, Server } from "lucide-react";
+import { useState } from "react";
+import type { DnsQueryReport, GeoDnsReport, PropagationRow } from "../types/dns";
+import { GeoDnsPanel } from "./GeoDnsPanel";
 
 function StatusBadge({ status }: { status: PropagationRow["status"] }) {
   switch (status) {
@@ -34,10 +36,58 @@ function StatusBadge({ status }: { status: PropagationRow["status"] }) {
   }
 }
 
-export function PropagationView({ report }: { report: DnsQueryReport }) {
+export function PropagationView({
+  report,
+  initialGeoDns,
+  onGeoDnsResult,
+  onNotify,
+}: {
+  report: DnsQueryReport;
+  initialGeoDns?: GeoDnsReport | null;
+  onGeoDnsResult?: (res: GeoDnsReport) => void;
+  onNotify?: (msg: string) => void;
+}) {
+  const [subMode, setSubMode] = useState<"resolvers" | "geodns">("resolvers");
+
   return (
     <div className="space-y-4">
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+      <div className="inline-flex items-center rounded-lg border border-line bg-surface-alt p-0.5">
+        <button
+          type="button"
+          onClick={() => setSubMode("resolvers")}
+          className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition ${
+            subMode === "resolvers"
+              ? "bg-surface text-ink shadow-sm ring-1 ring-line"
+              : "text-ink-muted hover:text-ink"
+          }`}
+        >
+          <Server className="h-3.5 w-3.5 text-sky-600 dark:text-sky-400" />
+          Public Resolvers ({report.resolvers.length})
+        </button>
+        <button
+          type="button"
+          onClick={() => setSubMode("geodns")}
+          className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition ${
+            subMode === "geodns"
+              ? "bg-surface text-ink shadow-sm ring-1 ring-line"
+              : "text-ink-muted hover:text-ink"
+          }`}
+        >
+          <Globe className="h-3.5 w-3.5 text-sky-600 dark:text-sky-400" />
+          Global Geo-DNS (ECS)
+        </button>
+      </div>
+
+      {subMode === "geodns" ? (
+        <GeoDnsPanel
+          domain={report.domain}
+          initialReport={initialGeoDns}
+          onResult={onGeoDnsResult}
+          onNotify={onNotify ?? (() => {})}
+        />
+      ) : (
+        <>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
         {report.resolvers.map((res) => (
           <div
             key={res.id}
@@ -145,6 +195,8 @@ export function PropagationView({ report }: { report: DnsQueryReport }) {
           </table>
         </div>
       </div>
+        </>
+      )}
     </div>
   );
 }

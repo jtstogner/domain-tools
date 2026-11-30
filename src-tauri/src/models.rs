@@ -1544,3 +1544,110 @@ pub struct SeoAuditReport {
     pub findings: Vec<SeoFinding>,
     pub error: Option<String>,
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GeoDnsRegionResult {
+    pub region_id: String,
+    pub region_label: String,
+    pub ecs_subnet: String,
+    /// "ok" | "empty" | "nxdomain" | "error"
+    pub status: String,
+    pub answers: Vec<String>,
+    pub ttls: Vec<u32>,
+    pub latency_ms: u64,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GeoDnsReport {
+    pub domain: String,
+    pub record_type: String,
+    pub queried_at: String,
+    pub divergent: bool,
+    pub unique_answer_sets: usize,
+    pub regions: Vec<GeoDnsRegionResult>,
+    pub summary: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WellKnownFileResult {
+    pub path: String,
+    pub label: String,
+    pub found: bool,
+    pub status_code: Option<u16>,
+    pub content_type: Option<String>,
+    pub bytes: usize,
+    pub summary: String,
+    pub issues: Vec<String>,
+    pub excerpt: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SecurityTxtParsed {
+    pub found: bool,
+    pub contacts: Vec<String>,
+    pub expires: Option<String>,
+    pub expired: bool,
+    pub expiring_soon: bool,
+    pub encryption: Vec<String>,
+    pub canonical: Vec<String>,
+    pub policy: Vec<String>,
+    pub pgp_signed: bool,
+    pub issues: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AiBotPolicyItem {
+    pub bot: String,
+    pub vendor: String,
+    /// "allowed" | "blocked" | "unspecified"
+    pub status: String,
+    pub matched_rule: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WellKnownPolicyReport {
+    pub domain: String,
+    pub final_origin: String,
+    pub fetched_at: String,
+    pub security_txt: SecurityTxtParsed,
+    pub files: Vec<WellKnownFileResult>,
+    pub ai_bots: Vec<AiBotPolicyItem>,
+    pub robots_found: bool,
+    pub score: u8,
+    pub grade: String,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ProviderRecordItem {
+    pub id: String,
+    pub record_type: String,
+    pub name: String,
+    pub value: String,
+    pub ttl: u32,
+    pub proxied: Option<bool>,
+    pub priority: Option<u16>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ProviderZoneReport {
+    pub provider: String,
+    pub domain: String,
+    pub zone_id: Option<String>,
+    pub zone_name: Option<String>,
+    pub fetched_at: String,
+    pub record_count: usize,
+    pub proxied_count: usize,
+    pub records: Vec<ProviderRecordItem>,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ProviderCredentialSummary {
+    pub provider: String,
+    pub label: String,
+    pub has_token: bool,
+    pub extra_id: Option<String>,
+    pub updated_at: String,
+}

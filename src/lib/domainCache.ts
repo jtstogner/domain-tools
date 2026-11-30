@@ -3,6 +3,7 @@ import type {
   DnsQueryReport,
   DnsTraceReport,
   EmailDeliverabilityAudit,
+  GeoDnsReport,
   IpDeepScanReport,
   LinkCrawlReport,
   PerformanceAuditReport,
@@ -13,6 +14,7 @@ import type {
   SmtpDeliverabilityReport,
   TracerouteReport,
   TyposquatReport,
+  WellKnownPolicyReport,
 } from "../types/dns";
 
 export type CacheTtlOption = "5m" | "15m" | "1h" | "session" | "off";
@@ -28,6 +30,8 @@ export interface CachedSubResults {
   crawl?: LinkCrawlReport;
   compliance?: SiteComplianceReport;
   emailAudit?: EmailDeliverabilityAudit;
+  geoDns?: GeoDnsReport;
+  wellKnown?: WellKnownPolicyReport;
 }
 
 export interface CachedDomainEntry {

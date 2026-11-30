@@ -151,7 +151,13 @@ pub fn run() {
             commands::dmarc_delete_report,
             commands::backup_export_encrypted,
             commands::backup_import_encrypted,
-            commands::write_archive_report
+            commands::write_archive_report,
+            commands::run_geodns_query,
+            commands::inspect_well_known,
+            commands::provider_fetch_zone,
+            commands::provider_save_credential,
+            commands::provider_list_credentials,
+            commands::provider_delete_credential
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
