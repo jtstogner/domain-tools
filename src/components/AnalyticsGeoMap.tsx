@@ -17,12 +17,57 @@ interface AnalyticsGeoMapProps {
   onToggleFlagPage: (pageTitle: string) => void;
 }
 
+function computeAutoFitViewport(
+  points: { x: number; y: number }[],
+): { viewBox: string; width: number } {
+  if (points.length === 0) {
+    return { viewBox: WORLD_VIEWBOX, width: 1000 };
+  }
+
+  let minX = points[0].x;
+  let maxX = points[0].x;
+  let minY = points[0].y;
+  let maxY = points[0].y;
+  for (const pt of points) {
+    if (pt.x < minX) minX = pt.x;
+    if (pt.x > maxX) maxX = pt.x;
+    if (pt.y < minY) minY = pt.y;
+    if (pt.y > maxY) maxY = pt.y;
+  }
+
+  const spanX = maxX - minX;
+  const spanY = maxY - minY;
+  const cx = (minX + maxX) / 2;
+  const cy = (minY + maxY) / 2;
+
+  const MIN_W = 140;
+  const MIN_H = 70;
+  let w = Math.max(spanX * 1.45, spanX + 36, MIN_W);
+  let h = Math.max(spanY * 1.55, spanY + 22, MIN_H);
+
+  if (w / h < 2) {
+    w = h * 2;
+  } else {
+    h = w / 2;
+  }
+
+  w = Math.min(1000, w);
+  h = Math.min(500, h);
+  const x = Math.max(0, Math.min(1000 - w, cx - w / 2));
+  const y = Math.max(0, Math.min(500 - h, cy - h / 2));
+
+  return {
+    viewBox: `${x.toFixed(1)} ${y.toFixed(1)} ${w.toFixed(1)} ${h.toFixed(1)}`,
+    width: w,
+  };
+}
+
 export function AnalyticsGeoMap({
   locations,
   flaggedPages,
   onToggleFlagPage,
 }: AnalyticsGeoMapProps) {
-  const [region, setRegion] = useState<"world" | "us">("world");
+  const [region, setRegion] = useState<"fit" | "us" | "world">("fit");
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
   const [selectedIdx, setSelectedIdx] = useState<number | null>(null);
 
@@ -73,9 +118,17 @@ export function AnalyticsGeoMap({
   const activePin =
     activePinIdx !== null ? pins[activePinIdx] ?? null : null;
 
-  const isUs = region === "us";
-  const viewBox = isUs ? US_VIEWBOX : WORLD_VIEWBOX;
-  const pinScale = isUs ? 0.34 : 1;
+  const { viewBox, width: viewWidth } = useMemo(() => {
+    if (region === "world") {
+      return { viewBox: WORLD_VIEWBOX, width: 1000 };
+    }
+    if (region === "us") {
+      return { viewBox: US_VIEWBOX, width: 172.2 };
+    }
+    return computeAutoFitViewport(pins);
+  }, [region, pins]);
+
+  const pinScale = Math.max(0.22, Math.min(1, Math.pow(viewWidth / 1000, 0.62)));
 
   return (
     <div className="space-y-3">
@@ -114,14 +167,15 @@ export function AnalyticsGeoMap({
             <div className="inline-flex rounded-lg border border-line bg-surface p-0.5 text-[11px] font-medium">
               <button
                 type="button"
-                onClick={() => setRegion("world")}
+                onClick={() => setRegion("fit")}
+                title="Zoom to fit all active pins"
                 className={`rounded-md px-2.5 py-0.5 transition ${
-                  region === "world"
+                  region === "fit"
                     ? "bg-sky-500/15 font-semibold text-sky-700 dark:text-sky-300"
                     : "text-ink-muted hover:text-ink"
                 }`}
               >
-                World
+                Auto-Fit
               </button>
               <button
                 type="button"
@@ -133,6 +187,17 @@ export function AnalyticsGeoMap({
                 }`}
               >
                 US Zoom
+              </button>
+              <button
+                type="button"
+                onClick={() => setRegion("world")}
+                className={`rounded-md px-2.5 py-0.5 transition ${
+                  region === "world"
+                    ? "bg-sky-500/15 font-semibold text-sky-700 dark:text-sky-300"
+                    : "text-ink-muted hover:text-ink"
+                }`}
+              >
+                World
               </button>
             </div>
           </div>

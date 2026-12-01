@@ -1,8 +1,8 @@
 # Domain Tools
 
-> **v0.20.0** · Cross-platform desktop DNS, security posture, SEO & performance auditing, IP intelligence, watchlist & uptime monitoring, Google Analytics 4 & Search Console reporting suite built with **Tauri v2**, **React 19**, **TypeScript**, **Rust**, and **SQLite**.
+> **v0.20.1** · Cross-platform desktop DNS, security posture, SEO & performance auditing, IP intelligence, watchlist & uptime monitoring, Google Analytics 4 & Search Console reporting suite built with **Tauri v2**, **React 19**, **TypeScript**, **Rust**, and **SQLite**.
 
-[![Version](https://img.shields.io/badge/version-0.20.0-0ea5e9.svg)](https://github.com/jtstogner/domain-tools/releases)
+[![Version](https://img.shields.io/badge/version-0.20.1-0ea5e9.svg)](https://github.com/jtstogner/domain-tools/releases)
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
 [![Built with Tauri](https://img.shields.io/badge/Tauri-v2-FFC131.svg)](https://v2.tauri.app/)
 
@@ -42,7 +42,7 @@
 
 ### 5. Google Analytics 4 (GA4) & Search Console Reporting
 - **Per-Domain Auth Saved to SQLite:** Paste your Google Cloud Service Account JSON contents (or load a `.json` file) and numeric GA4 Property ID per domain in **Settings & Auth JSON**, verify with **Test Connection**, and store in local `analytics.db` (`rusqlite` bundled).
-- **Live Realtime & Theme-Aware Geo Map:** Active users (`30m` / `5m`), New vs. Returning (`30m` & today intraday), device breakdown, GA4 token quota tracker with automatic quota-saver throttling, Top Active Pages, and an interactive **World / US** SVG map with numbered visitor pins that adapts to Light, Dark, and System themes.
+- **Live Realtime & Theme-Aware Geo Map:** Active users (`30m` / `5m`), New vs. Returning (`30m` & today intraday), device breakdown, GA4 token quota tracker with automatic quota-saver throttling, Top Active Pages, and an interactive **Auto-Fit / US / World** SVG map that frames active visitor pins regionally and adapts to Light, Dark, and System themes.
 - **Daily Visitor Persistence (`new` vs `returning`):** Automatically syncs all enabled domains in the background and merges live sessions into SQLite (`visitor_profiles` + `visitor_steps`), preserving multi-day visitor timelines, stacked daily New vs. Returning trend charts, **By Visitor** / **By Page** grouping, and **CSV / JSON** export.
 - **Google Search Console (`Search Console`):** Reuses the saved service account to fetch clicks, impressions, CTR, average position, top queries, landing pages, and devices (cached 6h in SQLite).
 - **3-Tier Chimes & Flagged Pages:** Distinct Web Audio chimes + desktop alerts + persistent alert log for New Visitors, Returning Visitors ("Boomerang"), and custom Flagged Pages.
