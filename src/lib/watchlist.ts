@@ -30,12 +30,104 @@ export interface WatchlistDrift {
   message: string;
 }
 
+export type WatchEventType =
+  | "ip_records"
+  | "nameservers"
+  | "mx_records"
+  | "registrar"
+  | "whois_expiry"
+  | "ssl_expiry"
+  | "ssl_issuer"
+  | "spf"
+  | "dmarc"
+  | "dnssec"
+  | "http_status";
+
+export const WATCH_EVENT_OPTIONS: {
+  id: WatchEventType;
+  label: string;
+  shortLabel: string;
+  description: string;
+}[] = [
+  {
+    id: "ip_records",
+    label: "IP Addresses (A / AAAA)",
+    shortLabel: "IP (A/AAAA)",
+    description: "IPv4 A or IPv6 AAAA record changes",
+  },
+  {
+    id: "nameservers",
+    label: "Nameservers (NS)",
+    shortLabel: "Nameservers",
+    description: "Authoritative NS record or count changes",
+  },
+  {
+    id: "mx_records",
+    label: "Mail Exchangers (MX)",
+    shortLabel: "MX Records",
+    description: "MX hostname or mail server count changes",
+  },
+  {
+    id: "registrar",
+    label: "Registrar Changes",
+    shortLabel: "Registrar",
+    description: "WHOIS registrar name transfers or updates",
+  },
+  {
+    id: "whois_expiry",
+    label: "Domain Expiry (WHOIS)",
+    shortLabel: "WHOIS Expiry",
+    description: "Domain expiration within 30 days or expired",
+  },
+  {
+    id: "ssl_expiry",
+    label: "SSL Expiry & Chain",
+    shortLabel: "SSL Expiry/Chain",
+    description: "SSL certificate <=14d expiry or chain mismatch",
+  },
+  {
+    id: "ssl_issuer",
+    label: "SSL Issuer Changes",
+    shortLabel: "SSL Issuer",
+    description: "Certificate Authority / issuer organization changes",
+  },
+  {
+    id: "spf",
+    label: "SPF Status / Record",
+    shortLabel: "SPF",
+    description: "SPF validation status or TXT record changes",
+  },
+  {
+    id: "dmarc",
+    label: "DMARC Status / Record",
+    shortLabel: "DMARC",
+    description: "DMARC validation status or TXT record changes",
+  },
+  {
+    id: "dnssec",
+    label: "DNSSEC Status",
+    shortLabel: "DNSSEC",
+    description: "DNSSEC signing or validation status changes",
+  },
+  {
+    id: "http_status",
+    label: "HTTP Status / Availability",
+    shortLabel: "HTTP Status",
+    description: "HTTP 4xx/5xx or unreachable availability changes",
+  },
+];
+
+const VALID_WATCH_EVENT_TYPES = new Set<WatchEventType>(
+  WATCH_EVENT_OPTIONS.map((o) => o.id),
+);
+
 export interface WatchlistEntry {
   domain: string;
   addedAt: string;
   notes?: string;
   paused?: boolean;
   intervalMinutes?: number | null;
+  mutedEvents?: WatchEventType[];
   lastCheckedAt?: string | null;
   lastNotifiedDriftKeys?: string[];
   baseline: WatchlistSnapshot | null;
@@ -51,6 +143,7 @@ export interface WatchlistSettings {
   desktopNotifications: boolean;
   soundAlerts: boolean;
   checkOnStartup: boolean;
+  mutedEvents?: WatchEventType[];
 }
 
 export interface WatchlistAlertEvent {
@@ -87,6 +180,7 @@ const DEFAULT_WATCHLIST_SETTINGS: WatchlistSettings = {
   desktopNotifications: true,
   soundAlerts: true,
   checkOnStartup: true,
+  mutedEvents: [],
 };
 
 export function normalizeWatchDomain(raw: string): string {
@@ -146,6 +240,11 @@ export function loadWatchlistSettings(): WatchlistSettings {
         typeof parsed.checkOnStartup === "boolean"
           ? parsed.checkOnStartup
           : DEFAULT_WATCHLIST_SETTINGS.checkOnStartup,
+      mutedEvents: Array.isArray(parsed.mutedEvents)
+        ? parsed.mutedEvents.filter((ev): ev is WatchEventType =>
+            VALID_WATCH_EVENT_TYPES.has(ev),
+          )
+        : [],
     };
   } catch {
     return { ...DEFAULT_WATCHLIST_SETTINGS };
@@ -447,6 +546,67 @@ export function computeDrifts(
   }
 
   return drifts;
+}
+
+export function driftEventType(drift: WatchlistDrift): WatchEventType | null {
+  switch (drift.field) {
+    case "A Records":
+    case "AAAA Records":
+      return "ip_records";
+    case "Nameservers":
+      return "nameservers";
+    case "MX Records":
+      return "mx_records";
+    case "Registrar":
+      return "registrar";
+    case "WHOIS Expiry":
+      return "whois_expiry";
+    case "SSL Expiry":
+    case "SSL Chain":
+      return "ssl_expiry";
+    case "SSL Issuer":
+      return "ssl_issuer";
+    case "SPF":
+    case "SPF Record":
+      return "spf";
+    case "DMARC":
+    case "DMARC Record":
+      return "dmarc";
+    case "DNSSEC":
+      return "dnssec";
+    case "HTTP Status":
+      return "http_status";
+    default:
+      return null;
+  }
+}
+
+export function getDriftMuteSource(
+  drift: WatchlistDrift,
+  entry: Pick<WatchlistEntry, "mutedEvents">,
+  settings?: Pick<WatchlistSettings, "mutedEvents"> | null,
+): "global" | "domain" | null {
+  const ev = driftEventType(drift);
+  if (!ev) return null;
+  if (settings?.mutedEvents?.includes(ev)) return "global";
+  if (entry.mutedEvents?.includes(ev)) return "domain";
+  return null;
+}
+
+export function isDriftMuted(
+  drift: WatchlistDrift,
+  entry: Pick<WatchlistEntry, "mutedEvents">,
+  settings?: Pick<WatchlistSettings, "mutedEvents"> | null,
+): boolean {
+  return getDriftMuteSource(drift, entry, settings) !== null;
+}
+
+export function filterAlertableDrifts(
+  drifts: WatchlistDrift[],
+  entry: Pick<WatchlistEntry, "mutedEvents">,
+  settings?: Pick<WatchlistSettings, "mutedEvents"> | null,
+): WatchlistDrift[] {
+  return drifts.filter((d) => !isDriftMuted(d, entry, settings));
 }
 
 export function driftKey(drift: WatchlistDrift): string {

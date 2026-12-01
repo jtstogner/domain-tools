@@ -139,6 +139,7 @@ import { type ThemePreference, useTheme } from "./lib/theme";
 import {
   computeDrifts,
   driftKey,
+  filterAlertableDrifts,
   findNewDrifts,
   isEntryDueForCheck,
   loadWatchlist,
@@ -489,8 +490,13 @@ export function App() {
   );
 
   const watchlistAlertsCount = useMemo(
-    () => watchlist.reduce((acc, item) => acc + item.drifts.length, 0),
-    [watchlist],
+    () =>
+      watchlist.reduce(
+        (acc, item) =>
+          acc + filterAlertableDrifts(item.drifts, item, watchlistSettings).length,
+        0,
+      ),
+    [watchlist, watchlistSettings],
   );
 
   const unreadAlertsCount = useMemo(
@@ -547,9 +553,17 @@ export function App() {
           const snap = snapshotFromBulk(res);
           const baseline = entry.baseline ?? snap;
           const drifts = computeDrifts(baseline, snap);
-          totalDrifts += drifts.length;
+          const alertableDrifts = filterAlertableDrifts(
+            drifts,
+            entry,
+            watchlistSettingsRef.current,
+          );
+          totalDrifts += alertableDrifts.length;
 
-          const newDrifts = findNewDrifts(drifts, entry.lastNotifiedDriftKeys);
+          const newDrifts = findNewDrifts(
+            alertableDrifts,
+            entry.lastNotifiedDriftKeys,
+          );
           if (newDrifts.length > 0) {
             generatedEvents.push({
               id: `${entry.domain}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
@@ -567,7 +581,7 @@ export function App() {
             latest: snap,
             drifts,
             lastCheckedAt: nowIso,
-            lastNotifiedDriftKeys: drifts.map(driftKey),
+            lastNotifiedDriftKeys: alertableDrifts.map(driftKey),
           };
         });
 
@@ -1462,8 +1476,13 @@ export function App() {
           const snap = snapshotFromReport(res);
           const baseline = inspectTarget.baseline ?? snap;
           const drifts = computeDrifts(baseline, snap);
-          const newDrifts = findNewDrifts(
+          const alertableDrifts = filterAlertableDrifts(
             drifts,
+            inspectTarget,
+            watchlistSettingsRef.current,
+          );
+          const newDrifts = findNewDrifts(
+            alertableDrifts,
             inspectTarget.lastNotifiedDriftKeys,
           );
           const nowIso = new Date().toISOString();
@@ -1475,7 +1494,7 @@ export function App() {
                   latest: snap,
                   drifts,
                   lastCheckedAt: nowIso,
-                  lastNotifiedDriftKeys: drifts.map(driftKey),
+                  lastNotifiedDriftKeys: alertableDrifts.map(driftKey),
                 }
               : w,
           );
@@ -2068,6 +2087,7 @@ export function App() {
                   setWorkspace("analytics");
                 }}
                 watchlist={watchlist}
+                watchlistSettings={watchlistSettings}
                 watchlistAlerts={watchlistAlerts}
                 analyticsDomains={analyticsDomains}
                 analyticsSnapshots={analyticsSnapshots}

@@ -1,8 +1,8 @@
 # Domain Tools
 
-> **v0.20.1** · Cross-platform desktop DNS, security posture, SEO & performance auditing, IP intelligence, watchlist & uptime monitoring, Google Analytics 4 & Search Console reporting suite built with **Tauri v2**, **React 19**, **TypeScript**, **Rust**, and **SQLite**.
+> **v0.20.2** · Cross-platform desktop DNS, security posture, SEO & performance auditing, IP intelligence, watchlist & uptime monitoring, Google Analytics 4 & Search Console reporting suite built with **Tauri v2**, **React 19**, **TypeScript**, **Rust**, and **SQLite**.
 
-[![Version](https://img.shields.io/badge/version-0.20.1-0ea5e9.svg)](https://github.com/jtstogner/domain-tools/releases)
+[![Version](https://img.shields.io/badge/version-0.20.2-0ea5e9.svg)](https://github.com/jtstogner/domain-tools/releases)
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
 [![Built with Tauri](https://img.shields.io/badge/Tauri-v2-FFC131.svg)](https://v2.tauri.app/)
 
@@ -35,7 +35,7 @@
 - Aggregates **PTR / FCrDNS**, **ASN / BGP prefix & RPKI ROA**, **RDAP** ownership/abuse contacts, geolocation, Tor exit & **DNSBL** reputation, **Shodan InternetDB** open ports/CVEs/tags, live TCP port & banner probing, TLS certificate inspection, HTTP/HTTPS header probes, and synthesized security posture findings.
 
 ### 4. Watchlist, Portfolios, Fleet Search, Renewal Calendar & Webhooks
-- **Watchlist & Drift Monitoring:** Save domains with per-domain check intervals (`1m`–`24h`), pause controls, and drift tracking across `A`/`AAAA`/`MX`/`NS` records, SSL validity & expiry, SPF/DMARC/DNSSEC posture, registrar/WHOIS expiry, and HTTP status.
+- **Watchlist & Drift Monitoring:** Save domains with per-domain check intervals (`1m`–`24h`), pause controls, global and per-domain notification muting for specific watch events (e.g., Registrar, Nameserver, `A`/`AAAA`/`MX` IP changes, SSL, SPF/DMARC/DNSSEC, HTTP status), and drift tracking across `A`/`AAAA`/`MX`/`NS` records, SSL validity & expiry, SPF/DMARC/DNSSEC posture, registrar/WHOIS expiry, and HTTP status.
 - **Client Portfolios & Cross-Fleet Search (`Fleet Search`):** Organize client domains into portfolios with `.html` Executive Rollups, and query across Watchlist, Portfolios, and cached reports with instant filters (`DMARC != reject`, `SSL < 30d`, `Risky Ports`, `DNSSEC Unsigned`, provider hints).
 - **Renewal & Expiration Calendar (`.ics` Export):** Monthly calendar + urgency timeline unifying SSL certificate and domain WHOIS expiration dates across watched and cached domains with one-click `.ics` calendar export.
 - **Webhook Alert Destinations & Scheduled Archiving / Encrypted Backup:** Push real-time Watchlist drift, Uptime down, GA4 flagged-page, cutover convergence, scheduled audit, and visitor arrival events to **Slack**, **Discord**, **Microsoft Teams**, **ntfy.sh**, or generic JSON webhooks; configure automated scheduled audit archiving (HTML/Markdown) and PBKDF2-SHA256 + AES-256-GCM password-encrypted `.dtbackup` export/restore.

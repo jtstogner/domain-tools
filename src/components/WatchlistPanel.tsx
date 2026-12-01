@@ -29,12 +29,17 @@ import { RenewalCalendarPanel } from "./RenewalCalendarPanel";
 import { formatRelativeAge } from "../lib/domainCache";
 import {
   computeDrifts,
+  driftEventType,
+  filterAlertableDrifts,
   formatCountdown,
+  getDriftMuteSource,
   getEffectiveIntervalMinutes,
   getNextCheckTimestamp,
   normalizeWatchDomain,
   playAlertChime,
+  WATCH_EVENT_OPTIONS,
   WATCHLIST_INTERVAL_OPTIONS,
+  type WatchEventType,
   type WatchlistAlertEvent,
   type WatchlistEntry,
   type WatchlistIntervalMinutes,
@@ -90,6 +95,8 @@ export function WatchlistPanel({
   const [bulkText, setBulkText] = useState("");
   const [editingNoteDomain, setEditingNoteDomain] = useState<string | null>(null);
   const [noteDraft, setNoteDraft] = useState("");
+  const [showGlobalMutes, setShowGlobalMutes] = useState(false);
+  const [muteEditorDomain, setMuteEditorDomain] = useState<string | null>(null);
   const [alertFilter, setAlertFilter] = useState<"all" | "unread">("all");
   const [notifPerm, setNotifPerm] = useState<string>(() => {
     if (typeof window === "undefined" || !("Notification" in window)) {
@@ -170,6 +177,52 @@ export function WatchlistPanel({
     onNotify(`Removed ${domain} from Watchlist`);
   };
 
+  const handleToggleGlobalMute = (evType: WatchEventType) => {
+    const current = settings.mutedEvents ?? [];
+    const exists = current.includes(evType);
+    const next = exists
+      ? current.filter((x) => x !== evType)
+      : [...current, evType];
+    onUpdateSettings({ ...settings, mutedEvents: next });
+    const meta = WATCH_EVENT_OPTIONS.find((o) => o.id === evType);
+    onNotify(
+      exists
+        ? `Unmuted global alerts for ${meta?.shortLabel ?? evType}`
+        : `Muted global alerts for ${meta?.shortLabel ?? evType}`,
+    );
+  };
+
+  const handleToggleDomainMute = (domain: string, evType: WatchEventType) => {
+    let added = false;
+    const updated = entries.map((e) => {
+      if (e.domain !== domain) return e;
+      const cur = e.mutedEvents ?? [];
+      const exists = cur.includes(evType);
+      added = !exists;
+      const next = exists ? cur.filter((x) => x !== evType) : [...cur, evType];
+      return {
+        ...e,
+        mutedEvents: next.length > 0 ? next : undefined,
+      };
+    });
+    onUpdateEntries(updated);
+    const meta = WATCH_EVENT_OPTIONS.find((o) => o.id === evType);
+    onNotify(
+      added
+        ? `Muted ${meta?.shortLabel ?? evType} alerts for ${domain}`
+        : `Unmuted ${meta?.shortLabel ?? evType} alerts for ${domain}`,
+    );
+  };
+
+  const handleResetDomainMutes = (domain: string) => {
+    onUpdateEntries(
+      entries.map((e) =>
+        e.domain === domain ? { ...e, mutedEvents: undefined } : e,
+      ),
+    );
+    onNotify(`Cleared event mutes for ${domain}`);
+  };
+
   const handleEnableAlerts = async () => {
     if (typeof window === "undefined" || !("Notification" in window)) {
       setNotifPerm("unavailable");
@@ -215,6 +268,9 @@ export function WatchlistPanel({
                   typeof item.intervalMinutes === "number"
                     ? item.intervalMinutes
                     : null,
+                mutedEvents: Array.isArray(item.mutedEvents)
+                  ? item.mutedEvents
+                  : undefined,
                 lastCheckedAt: item.lastCheckedAt ?? null,
                 baseline: item.baseline ?? null,
                 latest: item.latest ?? null,
@@ -445,8 +501,77 @@ export function WatchlistPanel({
             )}
             Chime {settings.soundAlerts ? "On" : "Off"}
           </button>
+
+          <button
+            type="button"
+            onClick={() => setShowGlobalMutes((v) => !v)}
+            title="Configure global notification mutes across all watched domains"
+            className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-medium transition ${
+              (settings.mutedEvents?.length ?? 0) > 0
+                ? "border-amber-500/40 bg-amber-500/15 text-amber-700 dark:text-amber-300"
+                : showGlobalMutes
+                  ? "border-sky-500/40 bg-sky-500/10 text-sky-700 dark:text-sky-300"
+                  : "border-line-strong bg-surface-alt text-ink-secondary hover:text-ink"
+            }`}
+          >
+            <BellOff className="h-3 w-3" />
+            <span>Muted Events</span>
+            {(settings.mutedEvents?.length ?? 0) > 0 && (
+              <span className="rounded-full bg-amber-500/25 px-1.5 py-0.2 font-mono text-[10px] font-bold">
+                {settings.mutedEvents?.length}
+              </span>
+            )}
+          </button>
         </div>
       </div>
+
+      {showGlobalMutes && (
+        <div className="rounded-xl border border-line bg-surface p-3.5 text-xs space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <div className="font-semibold text-ink">
+                Global Watch Event Mutes
+              </div>
+              <div className="text-[11px] text-ink-muted">
+                Silenced event types won&apos;t trigger Alert History, desktop notifications, chimes, or badge counts for any watched domain (drift details stay visible on cards).
+              </div>
+            </div>
+            {(settings.mutedEvents?.length ?? 0) > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  onUpdateSettings({ ...settings, mutedEvents: [] });
+                  onNotify("Cleared all global watch event mutes");
+                }}
+                className="rounded-md border border-line bg-surface-alt px-2.5 py-1 text-[11px] font-medium text-ink-secondary hover:text-ink"
+              >
+                Clear All ({settings.mutedEvents?.length})
+              </button>
+            )}
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            {WATCH_EVENT_OPTIONS.map((opt) => {
+              const muted = Boolean(settings.mutedEvents?.includes(opt.id));
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  title={opt.description}
+                  onClick={() => handleToggleGlobalMute(opt.id)}
+                  className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-medium transition ${
+                    muted
+                      ? "border-amber-500/45 bg-amber-500/15 text-amber-800 dark:text-amber-200"
+                      : "border-line bg-surface-alt text-ink-secondary hover:border-sky-500/40 hover:text-ink"
+                  }`}
+                >
+                  {muted && <BellOff className="h-3 w-3 shrink-0" />}
+                  {opt.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       {/* Add Domain Form & Summary */}
       <div className="grid grid-cols-1 gap-3 lg:grid-cols-5">
@@ -611,7 +736,15 @@ export function WatchlistPanel({
           <div className="space-y-3">
             {entries.map((entry) => {
               const snap = entry.latest ?? entry.baseline;
+              const activeDrifts = filterAlertableDrifts(
+                entry.drifts,
+                entry,
+                settings,
+              );
               const hasDrifts = entry.drifts.length > 0;
+              const hasActiveDrifts = activeDrifts.length > 0;
+              const domainMuteCount = entry.mutedEvents?.length ?? 0;
+              const isMuteEditorOpen = muteEditorDomain === entry.domain;
               const isCheckingThis = checking && checkingDomains.includes(entry.domain);
               const nextCheckMs = getNextCheckTimestamp(entry, settings);
               const lastCheckedRaw = entry.lastCheckedAt ?? snap?.capturedAt ?? null;
@@ -624,7 +757,7 @@ export function WatchlistPanel({
                   className={`rounded-xl border bg-surface p-4 ${
                     entry.paused
                       ? "border-line opacity-80"
-                      : hasDrifts
+                      : hasActiveDrifts
                         ? "border-amber-500/40"
                         : "border-line"
                   }`}
@@ -645,10 +778,18 @@ export function WatchlistPanel({
                         </span>
                       )}
 
-                      {hasDrifts ? (
+                      {hasActiveDrifts ? (
                         <span className="inline-flex items-center gap-1 rounded-full border border-amber-500/40 bg-amber-500/15 px-2 py-0.5 text-[11px] font-semibold text-amber-700 dark:text-amber-300">
                           <AlertTriangle className="h-3 w-3" />
-                          {entry.drifts.length} Alert{entry.drifts.length === 1 ? "" : "s"}
+                          {activeDrifts.length} Alert{activeDrifts.length === 1 ? "" : "s"}
+                          {hasDrifts && activeDrifts.length < entry.drifts.length
+                            ? ` (${entry.drifts.length - activeDrifts.length} muted)`
+                            : ""}
+                        </span>
+                      ) : hasDrifts ? (
+                        <span className="inline-flex items-center gap-1 rounded-full border border-line bg-surface-alt px-2 py-0.5 text-[11px] font-medium text-ink-muted">
+                          <BellOff className="h-3 w-3" />
+                          {entry.drifts.length} Muted
                         </span>
                       ) : snap ? (
                         <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/40 bg-emerald-500/15 px-2 py-0.5 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">
@@ -713,6 +854,31 @@ export function WatchlistPanel({
                             <Pause className="h-3 w-3" />
                             Pause
                           </>
+                        )}
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setMuteEditorDomain((cur) =>
+                            cur === entry.domain ? null : entry.domain,
+                          )
+                        }
+                        title="Mute specific watch events for this domain"
+                        className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-medium transition ${
+                          domainMuteCount > 0
+                            ? "border-amber-500/40 bg-amber-500/15 text-amber-700 dark:text-amber-300"
+                            : isMuteEditorOpen
+                              ? "border-sky-500/40 bg-sky-500/10 text-sky-700 dark:text-sky-300"
+                              : "border-line-strong bg-surface-alt text-ink-secondary hover:text-ink"
+                        }`}
+                      >
+                        <BellOff className="h-3 w-3" />
+                        <span>Mute</span>
+                        {domainMuteCount > 0 && (
+                          <span className="rounded-full bg-amber-500/25 px-1 font-mono text-[10px] font-bold">
+                            {domainMuteCount}
+                          </span>
                         )}
                       </button>
 
@@ -862,20 +1028,124 @@ export function WatchlistPanel({
                     </div>
                   )}
 
+                  {isMuteEditorOpen && (
+                    <div className="mt-2.5 rounded-lg border border-line bg-canvas p-3 text-xs space-y-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="font-semibold text-ink">
+                          Muted Watch Events for {entry.domain}
+                        </span>
+                        {domainMuteCount > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => handleResetDomainMutes(entry.domain)}
+                            className="text-[11px] font-medium text-sky-600 hover:underline dark:text-sky-400"
+                          >
+                            Reset Domain Mutes
+                          </button>
+                        )}
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {WATCH_EVENT_OPTIONS.map((opt) => {
+                          const mutedGlobally = Boolean(
+                            settings.mutedEvents?.includes(opt.id),
+                          );
+                          const mutedHere = Boolean(
+                            entry.mutedEvents?.includes(opt.id),
+                          );
+                          return (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              disabled={mutedGlobally}
+                              title={
+                                mutedGlobally
+                                  ? "Muted globally in Watchlist settings"
+                                  : opt.description
+                              }
+                              onClick={() =>
+                                handleToggleDomainMute(entry.domain, opt.id)
+                              }
+                              className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-medium transition ${
+                                mutedGlobally
+                                  ? "cursor-not-allowed border-line bg-surface-alt text-ink-muted opacity-70"
+                                  : mutedHere
+                                    ? "border-amber-500/45 bg-amber-500/15 text-amber-800 dark:text-amber-200"
+                                    : "border-line bg-surface text-ink-secondary hover:border-sky-500/40 hover:text-ink"
+                              }`}
+                            >
+                              {(mutedGlobally || mutedHere) && (
+                                <BellOff className="h-2.5 w-2.5 shrink-0" />
+                              )}
+                              <span>{opt.shortLabel}</span>
+                              {mutedGlobally && (
+                                <span className="rounded bg-surface px-1 text-[9px] uppercase text-ink-muted">
+                                  Global
+                                </span>
+                              )}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
                   {hasDrifts && (
-                    <div className="mt-3 space-y-1 rounded-lg border border-amber-500/30 bg-amber-500/10 p-2.5 text-xs">
-                      {entry.drifts.map((d, idx) => (
-                        <div
-                          key={idx}
-                          className={
-                            d.severity === "critical"
-                              ? "font-medium text-rose-800 dark:text-rose-200"
-                              : "text-amber-900 dark:text-amber-200"
-                          }
-                        >
-                          • <span className="font-semibold">[{d.field}]</span> {d.message}
-                        </div>
-                      ))}
+                    <div
+                      className={`mt-3 space-y-1.5 rounded-lg border p-2.5 text-xs ${
+                        hasActiveDrifts
+                          ? "border-amber-500/30 bg-amber-500/10"
+                          : "border-line bg-canvas"
+                      }`}
+                    >
+                      {entry.drifts.map((d, idx) => {
+                        const muteSource = getDriftMuteSource(
+                          d,
+                          entry,
+                          settings,
+                        );
+                        const evType = driftEventType(d);
+                        return (
+                          <div
+                            key={idx}
+                            className={`flex flex-wrap items-center justify-between gap-2 ${
+                              muteSource
+                                ? "text-ink-muted opacity-75"
+                                : d.severity === "critical"
+                                  ? "font-medium text-rose-800 dark:text-rose-200"
+                                  : "text-amber-900 dark:text-amber-200"
+                            }`}
+                          >
+                            <div className="min-w-0 flex-1">
+                              • <span className="font-semibold">[{d.field}]</span>{" "}
+                              {d.message}
+                              {muteSource && (
+                                <span className="ml-2 rounded border border-line bg-surface px-1.5 py-0.2 text-[10px] font-medium text-ink-muted">
+                                  {muteSource === "global"
+                                    ? "Muted globally"
+                                    : "Muted for domain"}
+                                </span>
+                              )}
+                            </div>
+                            {evType && muteSource !== "global" && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handleToggleDomainMute(entry.domain, evType)
+                                }
+                                title={
+                                  muteSource === "domain"
+                                    ? "Unmute this event type for this domain"
+                                    : "Mute notifications for this event type on this domain"
+                                }
+                                className="inline-flex shrink-0 items-center gap-1 rounded border border-line bg-surface/80 px-2 py-0.5 text-[10px] font-medium text-ink-secondary hover:border-sky-500/40 hover:text-ink"
+                              >
+                                <BellOff className="h-2.5 w-2.5" />
+                                {muteSource === "domain" ? "Unmute" : "Mute"}
+                              </button>
+                            )}
+                          </div>
+                        );
+                      })}
                     </div>
                   )}
                 </div>

@@ -19,7 +19,12 @@ import {
 import { useMemo, useState } from "react";
 import { listCachedReports } from "../lib/domainCache";
 import { collectRenewalItems } from "../lib/icsExport";
-import type { WatchlistAlertEvent, WatchlistEntry } from "../lib/watchlist";
+import {
+  filterAlertableDrifts,
+  type WatchlistAlertEvent,
+  type WatchlistEntry,
+  type WatchlistSettings,
+} from "../lib/watchlist";
 import type {
   AnalyticsDomainConfigSummary,
   AnalyticsRealtimeSnapshot,
@@ -41,6 +46,7 @@ export interface HomeDashboardPanelProps {
   ) => void;
   onOpenAnalyticsDomain: (domain: string) => void;
   watchlist: WatchlistEntry[];
+  watchlistSettings?: WatchlistSettings;
   watchlistAlerts: WatchlistAlertEvent[];
   analyticsDomains: AnalyticsDomainConfigSummary[];
   analyticsSnapshots: Record<string, AnalyticsRealtimeSnapshot>;
@@ -64,6 +70,7 @@ export function HomeDashboardPanel({
   onSwitchWorkspace,
   onOpenAnalyticsDomain,
   watchlist,
+  watchlistSettings,
   watchlistAlerts,
   analyticsDomains,
   analyticsSnapshots,
@@ -86,8 +93,13 @@ export function HomeDashboardPanel({
   );
 
   const totalDrifts = useMemo(
-    () => watchlist.reduce((sum, w) => sum + w.drifts.length, 0),
-    [watchlist],
+    () =>
+      watchlist.reduce(
+        (sum, w) =>
+          sum + filterAlertableDrifts(w.drifts, w, watchlistSettings).length,
+        0,
+      ),
+    [watchlist, watchlistSettings],
   );
 
   const unreadAlerts = useMemo(
