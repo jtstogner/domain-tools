@@ -1651,3 +1651,322 @@ pub struct ProviderCredentialSummary {
     pub extra_id: Option<String>,
     pub updated_at: String,
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PublicIpInfo {
+    pub ipv4: Option<String>,
+    pub ipv6: Option<String>,
+    pub primary_ip: Option<String>,
+    pub city: Option<String>,
+    pub region: Option<String>,
+    pub country: Option<String>,
+    pub country_code: Option<String>,
+    pub isp: Option<String>,
+    pub org: Option<String>,
+    pub asn: Option<u32>,
+    pub timezone: Option<String>,
+    pub source: Option<String>,
+    pub fetched_at: String,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct StagingProbeEndpoint {
+    pub label: String,
+    pub target_ip: Option<String>,
+    pub url: String,
+    pub final_url: String,
+    pub http_status: Option<u16>,
+    pub http_version: Option<String>,
+    pub ttfb_ms: u64,
+    pub redirect_hops: Vec<String>,
+    pub content_type: Option<String>,
+    pub body_bytes: usize,
+    pub body_sha256: Option<String>,
+    pub headers: Vec<HttpHeaderItem>,
+    pub tls_valid: Option<bool>,
+    pub tls_hostname_match: Option<bool>,
+    pub tls_issuer: Option<String>,
+    pub tls_subject: Option<String>,
+    pub tls_days_remaining: Option<i64>,
+    pub tls_error: Option<String>,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct StagingHeaderDiff {
+    pub name: String,
+    pub live_value: Option<String>,
+    pub staging_value: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct StagingComparisonReport {
+    pub domain: String,
+    pub path: String,
+    pub scheme: String,
+    pub staging_ip: String,
+    pub checked_at: String,
+    pub staging: StagingProbeEndpoint,
+    pub live: Option<StagingProbeEndpoint>,
+    pub status_matches: Option<bool>,
+    pub body_hash_matches: Option<bool>,
+    pub header_diffs: Vec<StagingHeaderDiff>,
+    pub warnings: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LocalHostsEntry {
+    pub line_number: usize,
+    pub ip: String,
+    pub hostnames: Vec<String>,
+    pub commented: bool,
+    pub raw_line: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LocalHostsSplitDnsReport {
+    pub domain: String,
+    pub hosts_file_path: String,
+    pub hosts_file_readable: bool,
+    pub hosts_file_error: Option<String>,
+    pub matching_entries: Vec<LocalHostsEntry>,
+    pub system_a: Vec<String>,
+    pub system_aaaa: Vec<String>,
+    pub cloudflare_a: Vec<String>,
+    pub cloudflare_aaaa: Vec<String>,
+    pub google_a: Vec<String>,
+    pub google_aaaa: Vec<String>,
+    pub status: String,
+    pub summary: String,
+    pub os_platform: String,
+    pub flush_command: String,
+    pub checked_at: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct HttpWorkbenchRequest {
+    pub url: String,
+    pub method: String,
+    pub origin: Option<String>,
+    pub request_method: Option<String>,
+    pub user_agent: Option<String>,
+    pub custom_headers: Vec<(String, String)>,
+    pub resolve_ip: Option<String>,
+    pub follow_redirects: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CorsSummary {
+    pub allow_origin: Option<String>,
+    pub allow_methods: Option<String>,
+    pub allow_headers: Option<String>,
+    pub allow_credentials: Option<String>,
+    pub max_age: Option<String>,
+    pub expose_headers: Option<String>,
+    pub origin_permitted: Option<bool>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CacheSummary {
+    pub cache_control: Option<String>,
+    pub cf_cache_status: Option<String>,
+    pub x_cache: Option<String>,
+    pub x_vercel_cache: Option<String>,
+    pub age: Option<String>,
+    pub etag: Option<String>,
+    pub vary: Option<String>,
+    pub via: Option<String>,
+    pub expires: Option<String>,
+    pub verdict: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct HttpWorkbenchReport {
+    pub url: String,
+    pub final_url: String,
+    pub method: String,
+    pub resolved_ip_override: Option<String>,
+    pub http_status: Option<u16>,
+    pub http_version: Option<String>,
+    pub alt_svc_http3: bool,
+    pub content_encoding: Option<String>,
+    pub content_type: Option<String>,
+    pub ttfb_ms: u64,
+    pub body_bytes: usize,
+    pub body_sha256: Option<String>,
+    pub redirect_hops: Vec<String>,
+    pub cors: CorsSummary,
+    pub cache: CacheSummary,
+    pub headers: Vec<HttpHeaderItem>,
+    pub fetched_at: String,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AuthoritativeServerAudit {
+    pub nameserver: String,
+    pub ip: String,
+    pub ip_version: String,
+    pub subnet_24: Option<String>,
+    pub reachable_udp: bool,
+    pub reachable_tcp: bool,
+    pub authoritative_aa: bool,
+    pub rcode: String,
+    pub soa_serial: Option<u32>,
+    pub ns_records_returned: Vec<String>,
+    pub latency_ms: u64,
+    pub axfr_status: String,
+    pub axfr_record_count: usize,
+    pub axfr_sample: Vec<String>,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AuthoritativeAuditIssue {
+    pub severity: String,
+    pub code: String,
+    pub title: String,
+    pub detail: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AuthoritativeAuditReport {
+    pub domain: String,
+    pub checked_at: String,
+    pub nameservers: Vec<AuthoritativeServerAudit>,
+    pub soa_consistent: bool,
+    pub serial_min: Option<u32>,
+    pub serial_max: Option<u32>,
+    pub axfr_vulnerable_count: usize,
+    pub lame_count: usize,
+    pub tcp_failure_count: usize,
+    pub unique_subnets: usize,
+    pub grade: String,
+    pub issues: Vec<AuthoritativeAuditIssue>,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TlsProtocolProbe {
+    pub version: String,
+    pub supported: bool,
+    pub deprecated: bool,
+    pub negotiated_cipher: Option<String>,
+    pub detail: String,
+    pub latency_ms: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TlsRevocationEndpoint {
+    pub kind: String,
+    pub url: String,
+    pub reachable: bool,
+    pub http_status: Option<u16>,
+    pub latency_ms: u64,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TlsDeepAuditFinding {
+    pub severity: String,
+    pub title: String,
+    pub detail: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TlsDeepAuditReport {
+    pub host: String,
+    pub port: u16,
+    pub resolved_ip: Option<String>,
+    pub checked_at: String,
+    pub protocols: Vec<TlsProtocolProbe>,
+    pub ocsp_stapling_supported: Option<bool>,
+    pub ocsp_stapling_detail: String,
+    pub revocation_endpoints: Vec<TlsRevocationEndpoint>,
+    pub leaf_key_algorithm: Option<String>,
+    pub leaf_key_bits: Option<u32>,
+    pub leaf_signature_algorithm: Option<String>,
+    pub chain_min_days_remaining: Option<i64>,
+    pub grade: String,
+    pub findings: Vec<TlsDeepAuditFinding>,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BulkIpScanItem {
+    pub ip: String,
+    pub ip_version: String,
+    pub scope: String,
+    pub is_public: bool,
+    pub ptr: Option<String>,
+    pub asn: Option<u32>,
+    pub as_org: Option<String>,
+    pub country_code: Option<String>,
+    pub dnsbl_listed: Vec<String>,
+    pub open_ports: Vec<u16>,
+    pub risky_ports: Vec<u16>,
+    pub status: String,
+    pub latency_ms: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BulkIpScanReport {
+    pub checked_at: String,
+    pub total_requested: usize,
+    pub truncated: bool,
+    pub items: Vec<BulkIpScanItem>,
+    pub elapsed_ms: u64,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct ChangeLedgerInput {
+    pub domain: String,
+    pub event_type: String,
+    pub field: String,
+    pub severity: String,
+    pub message: String,
+    pub source: String,
+    pub muted: bool,
+    pub detected_at: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ChangeLedgerEntry {
+    pub id: i64,
+    pub domain: String,
+    pub event_type: String,
+    pub field: String,
+    pub severity: String,
+    pub message: String,
+    pub source: String,
+    pub muted: bool,
+    pub detected_at: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct DomainNoteInput {
+    pub domain: String,
+    pub owner: String,
+    pub technical_contact: String,
+    pub registrar_account: String,
+    pub hosting_provider: String,
+    pub panel_url: String,
+    pub auto_renew: bool,
+    pub tags: Vec<String>,
+    pub notes: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DomainNoteRecord {
+    pub domain: String,
+    pub owner: String,
+    pub technical_contact: String,
+    pub registrar_account: String,
+    pub hosting_provider: String,
+    pub panel_url: String,
+    pub auto_renew: bool,
+    pub tags: Vec<String>,
+    pub notes: String,
+    pub updated_at: String,
+}

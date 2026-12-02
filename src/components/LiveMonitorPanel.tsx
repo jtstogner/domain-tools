@@ -16,6 +16,7 @@ import {
   uptimeListTargets,
   webhooksDispatch,
 } from "../lib/api";
+import { isDomainInMaintenance, loadWatchlist } from "../lib/watchlist";
 import type {
   MonitorProbeResult,
   RecordTypeName,
@@ -98,12 +99,15 @@ export function LiveMonitorPanel({ initialTarget }: LiveMonitorPanelProps) {
       });
       setSamples((prev) => [...prev, result].slice(-MAX_SAMPLES));
       if (result.status === "down" && lastStatusRef.current !== "down") {
-        void webhooksDispatch(
-          "uptime_down",
-          `Uptime Down: ${cleanTarget}`,
-          `${mode.toUpperCase()} probe to ${cleanTarget} failed: ${result.error ?? result.summary}`,
-          "critical",
-        ).catch(() => {});
+        const inMaint = isDomainInMaintenance(cleanTarget, loadWatchlist());
+        if (!inMaint) {
+          void webhooksDispatch(
+            "uptime_down",
+            `Uptime Down: ${cleanTarget}`,
+            `${mode.toUpperCase()} probe to ${cleanTarget} failed: ${result.error ?? result.summary}`,
+            "critical",
+          ).catch(() => {});
+        }
       }
       lastStatusRef.current = result.status;
       void refreshSavedHistory(cleanTarget, historyHours);
@@ -125,12 +129,15 @@ export function LiveMonitorPanel({ initialTarget }: LiveMonitorPanelProps) {
       };
       setSamples((prev) => [...prev, fallback].slice(-MAX_SAMPLES));
       if (lastStatusRef.current !== "down") {
-        void webhooksDispatch(
-          "uptime_down",
-          `Uptime Down: ${cleanTarget}`,
-          `${mode.toUpperCase()} probe to ${cleanTarget} failed: ${String(err)}`,
-          "critical",
-        ).catch(() => {});
+        const inMaint = isDomainInMaintenance(cleanTarget, loadWatchlist());
+        if (!inMaint) {
+          void webhooksDispatch(
+            "uptime_down",
+            `Uptime Down: ${cleanTarget}`,
+            `${mode.toUpperCase()} probe to ${cleanTarget} failed: ${String(err)}`,
+            "critical",
+          ).catch(() => {});
+        }
       }
       lastStatusRef.current = "down";
     } finally {
@@ -189,6 +196,7 @@ export function LiveMonitorPanel({ initialTarget }: LiveMonitorPanelProps) {
     100,
     ...samples.map((s) => s.total_ms),
   );
+  const targetInMaintenance = isDomainInMaintenance(target, loadWatchlist());
 
   return (
     <div className="space-y-4">
@@ -199,6 +207,11 @@ export function LiveMonitorPanel({ initialTarget }: LiveMonitorPanelProps) {
             <h2 className="flex items-center gap-2 text-sm font-semibold text-ink">
               <Activity className="h-4 w-4 text-sky-600 dark:text-sky-400" />
               Live Ping &amp; Endpoint Monitor
+              {targetInMaintenance && (
+                <span className="rounded-full border border-amber-500/40 bg-amber-500/15 px-2 py-0.5 text-[10px] font-medium text-amber-700 dark:text-amber-300">
+                  Maintenance active · webhooks snoozed
+                </span>
+              )}
             </h2>
             <p className="text-[11px] text-ink-muted">
               Watch live HTTPS timing waterfalls, TCP reachability, or DNS

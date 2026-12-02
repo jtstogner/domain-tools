@@ -7,16 +7,20 @@ import {
   Bookmark,
   CalendarClock,
   Command,
+  Copy,
   Database,
   Globe2,
   ListChecks,
   Lock,
+  Network,
   Radar,
+  RefreshCw,
   Search,
   Webhook,
   Wrench,
 } from "lucide-react";
 import { useMemo, useState } from "react";
+import { copyToClipboard } from "../lib/api";
 import { listCachedReports } from "../lib/domainCache";
 import { collectRenewalItems } from "../lib/icsExport";
 import {
@@ -29,7 +33,7 @@ import type {
   AnalyticsDomainConfigSummary,
   AnalyticsRealtimeSnapshot,
 } from "../types/analytics";
-import type { HistoryEntry } from "../types/dns";
+import type { HistoryEntry, PublicIpInfo } from "../types/dns";
 
 export interface HomeDashboardPanelProps {
   onInspectDomain: (domain: string) => void;
@@ -55,6 +59,10 @@ export interface HomeDashboardPanelProps {
   onOpenCommandPalette: () => void;
   onOpenWebhooks: () => void;
   onOpenBackupSchedules?: () => void;
+  publicIp?: PublicIpInfo | null;
+  publicIpLoading?: boolean;
+  onRefreshPublicIp?: () => void;
+  onNotify?: (msg: string) => void;
 }
 
 function isIpInput(raw: string): boolean {
@@ -79,6 +87,10 @@ export function HomeDashboardPanel({
   onOpenCommandPalette,
   onOpenWebhooks,
   onOpenBackupSchedules,
+  publicIp,
+  publicIpLoading,
+  onRefreshPublicIp,
+  onNotify,
 }: HomeDashboardPanelProps) {
   const [omnibox, setOmnibox] = useState("");
 
@@ -196,6 +208,96 @@ export function HomeDashboardPanel({
             <ArrowRight className="h-3.5 w-3.5" />
           </button>
         </form>
+
+        <div className="mt-3.5 flex flex-wrap items-center justify-between gap-2.5 border-t border-line pt-3">
+          <div className="flex min-w-0 flex-wrap items-center gap-2 text-xs">
+            <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-ink-secondary">
+              <Network className="h-3.5 w-3.5 text-sky-600 dark:text-sky-400" />
+              My Public IP
+            </span>
+
+            {publicIp?.ipv4 && (
+              <button
+                type="button"
+                onClick={() => {
+                  if (!publicIp.ipv4) return;
+                  void copyToClipboard(publicIp.ipv4);
+                  onNotify?.(`Copied public IPv4 ${publicIp.ipv4}`);
+                }}
+                title="Copy public IPv4 address"
+                className="inline-flex items-center gap-1.5 rounded-md border border-line bg-surface-alt px-2 py-0.5 font-mono text-[11px] font-medium text-ink transition hover:border-sky-500/40"
+              >
+                <span>{publicIp.ipv4}</span>
+                <Copy className="h-3 w-3 text-ink-muted" />
+              </button>
+            )}
+
+            {publicIp?.ipv6 && (
+              <button
+                type="button"
+                onClick={() => {
+                  if (!publicIp.ipv6) return;
+                  void copyToClipboard(publicIp.ipv6);
+                  onNotify?.(`Copied public IPv6 ${publicIp.ipv6}`);
+                }}
+                title="Copy public IPv6 address"
+                className="inline-flex max-w-full items-center gap-1.5 rounded-md border border-line bg-surface-alt px-2 py-0.5 font-mono text-[11px] font-medium text-ink transition hover:border-sky-500/40"
+              >
+                <span className="shrink-0 rounded bg-surface px-1 text-[9px] font-sans uppercase text-ink-muted">
+                  IPv6
+                </span>
+                <span className="break-all text-left">{publicIp.ipv6}</span>
+                <Copy className="h-3 w-3 shrink-0 text-ink-muted" />
+              </button>
+            )}
+
+            {publicIp?.primary_ip ? (
+              <span className="text-[11px] text-ink-muted">
+                {[
+                  publicIp.asn ? `AS${publicIp.asn}` : null,
+                  publicIp.isp ?? publicIp.org,
+                  [publicIp.city, publicIp.region, publicIp.country_code || publicIp.country]
+                    .filter(Boolean)
+                    .join(", "),
+                ]
+                  .filter(Boolean)
+                  .join(" · ")}
+              </span>
+            ) : (
+              <span className="text-[11px] text-ink-muted">
+                {publicIpLoading
+                  ? "Detecting your public IP..."
+                  : publicIp?.error ?? "Unable to detect public IP"}
+              </span>
+            )}
+          </div>
+
+          <div className="flex items-center gap-2">
+            {publicIp?.primary_ip && (
+              <button
+                type="button"
+                onClick={() => onDeepScanIp(publicIp.primary_ip!)}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-surface-alt px-2.5 py-1 text-[11px] font-medium text-ink-secondary transition hover:border-sky-500/40 hover:text-ink"
+              >
+                <Radar className="h-3 w-3 text-sky-600 dark:text-sky-400" />
+                Deep Scan My IP
+              </button>
+            )}
+            {onRefreshPublicIp && (
+              <button
+                type="button"
+                onClick={onRefreshPublicIp}
+                disabled={publicIpLoading}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-surface-alt px-2.5 py-1 text-[11px] font-medium text-ink-secondary transition hover:border-sky-500/40 hover:text-ink disabled:opacity-50"
+              >
+                <RefreshCw
+                  className={`h-3 w-3 ${publicIpLoading ? "animate-spin" : ""}`}
+                />
+                Refresh
+              </button>
+            )}
+          </div>
+        </div>
       </div>
 
       {/* 4 KPI Cards */}

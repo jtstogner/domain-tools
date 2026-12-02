@@ -13,8 +13,17 @@ import {
   XCircle,
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
-import { copyToClipboard, fetchCtHistory, inspectTls } from "../lib/api";
-import type { CtHistoryReport, TlsReport } from "../types/dns";
+import {
+  copyToClipboard,
+  fetchCtHistory,
+  inspectTls,
+  runTlsDeepAudit,
+} from "../lib/api";
+import type {
+  CtHistoryReport,
+  TlsDeepAuditReport,
+  TlsReport,
+} from "../types/dns";
 
 interface TlsPanelProps {
   tls: TlsReport;
@@ -40,12 +49,16 @@ export function TlsPanel({
   onCtHistoryResult,
   onNotify,
 }: TlsPanelProps) {
-  const [subTab, setSubTab] = useState<"live" | "ct">("live");
+  const [subTab, setSubTab] = useState<"live" | "audit" | "ct">("live");
   const [activeReport, setActiveReport] = useState<TlsReport>(tls);
   const [probeHost, setProbeHost] = useState(tls.host || defaultHost);
   const [probePort, setProbePort] = useState(String(tls.port || 443));
   const [probeStarttls, setProbeStarttls] = useState(tls.starttls ?? "auto");
   const [probing, setProbing] = useState(false);
+
+  const [auditLoading, setAuditLoading] = useState(false);
+  const [auditReport, setAuditReport] = useState<TlsDeepAuditReport | null>(null);
+  const [auditError, setAuditError] = useState<string | null>(null);
 
   const [ctLoading, setCtLoading] = useState(false);
   const [ctReport, setCtReport] = useState<CtHistoryReport | null>(
@@ -65,6 +78,8 @@ export function TlsPanel({
   useEffect(() => {
     setCtReport(initialCtHistory ?? null);
     setCtError(null);
+    setAuditReport(null);
+    setAuditError(null);
   }, [defaultHost, initialCtHistory]);
 
   const handleProbe = async (hostVal?: string, portVal?: number, stls?: string) => {
@@ -94,6 +109,21 @@ export function TlsPanel({
       setCtError(String(err));
     } finally {
       setCtLoading(false);
+    }
+  };
+
+  const handleLoadAudit = async () => {
+    const h = probeHost.trim() || defaultHost;
+    const p = Number.parseInt(probePort, 10) || 443;
+    setAuditLoading(true);
+    setAuditError(null);
+    try {
+      const res = await runTlsDeepAudit(h, p);
+      setAuditReport(res);
+    } catch (err) {
+      setAuditError(String(err));
+    } finally {
+      setAuditLoading(false);
     }
   };
 
@@ -146,6 +176,18 @@ export function TlsPanel({
           </button>
           <button
             type="button"
+            onClick={() => setSubTab("audit")}
+            className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition ${
+              subTab === "audit"
+                ? "bg-surface text-ink shadow-sm ring-1 ring-line"
+                : "text-ink-muted hover:text-ink"
+            }`}
+          >
+            <ShieldCheck className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
+            Protocol &amp; Revocation
+          </button>
+          <button
+            type="button"
             onClick={() => setSubTab("ct")}
             className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition ${
               subTab === "ct"
@@ -158,6 +200,193 @@ export function TlsPanel({
           </button>
         </div>
       </div>
+
+      {subTab === "audit" && (
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-line bg-surface p-4">
+            <div>
+              <h3 className="text-sm font-semibold text-ink">
+                TLS Protocol Matrix &amp; OCSP / CRL Revocation Audit
+              </h3>
+              <p className="mt-0.5 text-xs text-ink-muted">
+                Probes TLS 1.0, 1.1, 1.2, and 1.3 handshake support, OCSP stapling extension, leaf key strength, and live AIA OCSP / CRL responder reachability.
+              </p>
+            </div>
+            <button
+              type="button"
+              disabled={auditLoading}
+              onClick={() => void handleLoadAudit()}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-sky-600 px-3.5 py-1.5 text-xs font-semibold text-white transition hover:bg-sky-500 disabled:opacity-50 dark:bg-sky-500 dark:text-slate-950"
+            >
+              <RefreshCw
+                className={`h-3.5 w-3.5 ${auditLoading ? "animate-spin" : ""}`}
+              />
+              {auditLoading
+                ? "Probing TLS..."
+                : auditReport
+                  ? "Re-run TLS Audit"
+                  : "Run Protocol & Revocation Audit"}
+            </button>
+          </div>
+
+          {auditError && (
+            <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-4 text-xs text-rose-800 dark:text-rose-200">
+              {auditError}
+            </div>
+          )}
+
+          {auditReport && (
+            <div className="space-y-4">
+              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                <div className="rounded-xl border border-line bg-surface p-3.5">
+                  <div className="text-[11px] text-ink-muted">Protocol Grade</div>
+                  <div className="mt-1 text-2xl font-bold text-ink">
+                    {auditReport.grade}
+                  </div>
+                  <div className="font-mono text-[10px] text-ink-muted">
+                    {auditReport.resolved_ip ?? auditReport.host}:{auditReport.port}
+                  </div>
+                </div>
+                <div className="rounded-xl border border-line bg-surface p-3.5">
+                  <div className="text-[11px] text-ink-muted">OCSP Stapling</div>
+                  <div className="mt-1 text-sm font-bold text-ink">
+                    {auditReport.ocsp_stapling_supported === true
+                      ? "Stapled / Supported"
+                      : auditReport.ocsp_stapling_supported === false
+                        ? "Not Advertised"
+                        : "Inconclusive"}
+                  </div>
+                  <div className="truncate text-[10px] text-ink-muted">
+                    {auditReport.ocsp_stapling_detail}
+                  </div>
+                </div>
+                <div className="rounded-xl border border-line bg-surface p-3.5">
+                  <div className="text-[11px] text-ink-muted">Leaf Key &amp; Sig</div>
+                  <div className="mt-1 font-mono text-xs font-bold text-ink">
+                    {auditReport.leaf_key_algorithm ?? "—"}{" "}
+                    {auditReport.leaf_key_bits ? `${auditReport.leaf_key_bits}b` : ""}
+                  </div>
+                  <div className="truncate font-mono text-[10px] text-ink-muted">
+                    {auditReport.leaf_signature_algorithm ?? "—"}
+                  </div>
+                </div>
+                <div className="rounded-xl border border-line bg-surface p-3.5">
+                  <div className="text-[11px] text-ink-muted">Chain Min Expiry</div>
+                  <div className="mt-1 font-mono text-lg font-bold text-ink">
+                    {auditReport.chain_min_days_remaining !== null
+                      ? `${auditReport.chain_min_days_remaining}d`
+                      : "—"}
+                  </div>
+                  <div className="text-[10px] text-ink-muted">
+                    Across leaf &amp; intermediates
+                  </div>
+                </div>
+              </div>
+
+              {/* 4 Protocol Cards */}
+              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                {auditReport.protocols.map((p) => (
+                  <div
+                    key={p.version}
+                    className={`rounded-xl border p-3.5 ${
+                      p.deprecated && p.supported
+                        ? "border-rose-500/40 bg-rose-500/10"
+                        : p.supported
+                          ? "border-emerald-500/35 bg-emerald-500/10"
+                          : "border-line bg-surface"
+                    }`}
+                  >
+                    <div className="flex items-center justify-between">
+                      <span className="font-mono text-xs font-bold text-ink">
+                        {p.version}
+                      </span>
+                      <span
+                        className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
+                          p.deprecated && p.supported
+                            ? "bg-rose-500/20 text-rose-700 dark:text-rose-300"
+                            : p.supported
+                              ? "bg-emerald-500/20 text-emerald-700 dark:text-emerald-300"
+                              : "bg-surface-alt text-ink-muted"
+                        }`}
+                      >
+                        {p.deprecated
+                          ? p.supported
+                            ? "ENABLED (LEGACY)"
+                            : "Disabled (Safe)"
+                          : p.supported
+                            ? "Supported"
+                            : "Unsupported"}
+                      </span>
+                    </div>
+                    <div className="mt-1.5 truncate font-mono text-[10px] text-ink-secondary" title={p.detail}>
+                      {p.negotiated_cipher ?? p.detail}
+                    </div>
+                    <div className="mt-0.5 font-mono text-[10px] text-ink-muted">
+                      {p.latency_ms} ms
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              {auditReport.revocation_endpoints.length > 0 && (
+                <div className="rounded-xl border border-line bg-surface p-4">
+                  <div className="mb-2 text-xs font-semibold text-ink">
+                    Certificate AIA OCSP &amp; CRL Distribution Points
+                  </div>
+                  <div className="space-y-1.5 text-xs">
+                    {auditReport.revocation_endpoints.map((ep, idx) => (
+                      <div
+                        key={idx}
+                        className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-line bg-surface-alt px-3 py-2"
+                      >
+                        <div className="flex min-w-0 items-center gap-2">
+                          <span className="rounded bg-surface px-1.5 py-0.5 font-mono text-[10px] font-semibold text-sky-700 dark:text-sky-300">
+                            {ep.kind}
+                          </span>
+                          <span className="truncate font-mono text-[11px] text-ink">
+                            {ep.url}
+                          </span>
+                        </div>
+                        <span
+                          className={`font-mono text-[11px] font-semibold ${
+                            ep.reachable
+                              ? "text-emerald-600 dark:text-emerald-400"
+                              : "text-rose-600 dark:text-rose-400"
+                          }`}
+                        >
+                          {ep.reachable
+                            ? `HTTP ${ep.http_status ?? "OK"} · ${ep.latency_ms}ms`
+                            : ep.error ?? "Unreachable"}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {auditReport.findings.length > 0 && (
+                <div className="space-y-2">
+                  {auditReport.findings.map((f, i) => (
+                    <div
+                      key={i}
+                      className={`rounded-xl border p-3 text-xs ${
+                        f.severity === "critical"
+                          ? "border-rose-500/40 bg-rose-500/10 text-rose-800 dark:text-rose-200"
+                          : f.severity === "warning"
+                            ? "border-amber-500/40 bg-amber-500/10 text-amber-800 dark:text-amber-200"
+                            : "border-sky-500/30 bg-sky-500/10 text-sky-800 dark:text-sky-200"
+                      }`}
+                    >
+                      <div className="font-semibold">{f.title}</div>
+                      <div className="mt-0.5 text-[11px] opacity-90">{f.detail}</div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      )}
 
       {subTab === "ct" && (
         <div className="space-y-4">

@@ -113,6 +113,7 @@ pub fn run() {
             commands::check_tld_availability,
             commands::fetch_robots_txt,
             commands::decode_pem,
+            commands::get_public_ip,
             commands::deep_scan_ip,
             commands::inspect_seo,
             commands::set_minimize_to_tray,
@@ -157,7 +158,20 @@ pub fn run() {
             commands::provider_fetch_zone,
             commands::provider_save_credential,
             commands::provider_list_credentials,
-            commands::provider_delete_credential
+            commands::provider_delete_credential,
+            commands::probe_host_override,
+            commands::check_local_hosts_split_dns,
+            commands::run_http_workbench,
+            commands::run_authoritative_audit,
+            commands::run_tls_deep_audit,
+            commands::bulk_scan_ips,
+            commands::ledger_record_events,
+            commands::ledger_list_events,
+            commands::ledger_clear_events,
+            commands::domain_notes_get,
+            commands::domain_notes_list,
+            commands::domain_notes_save,
+            commands::domain_notes_delete
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

@@ -20,7 +20,7 @@ use crate::dns::{build_resolver, txt_to_string};
 use crate::models::{
     HttpHeaderItem, IpAddressMeta, IpAssociatedHost, IpBgpInfo, IpDeepScanReport, IpGeoInfo,
     IpHttpProbe, IpInternetDbInfo, IpPtrEntry, IpRdapInfo, IpReachabilityInfo, IpReputationInfo,
-    IpRiskFinding, PortScanReport, QueryProgressEvent, SecurityHeaderStatus,
+    IpRiskFinding, PortScanReport, PublicIpInfo, QueryProgressEvent, SecurityHeaderStatus,
 };
 
 const HTTP_PROBE_TIMEOUT: Duration = Duration::from_secs(4);
@@ -2006,6 +2006,290 @@ where
     })
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct PublicIpGeoMeta {
+    city: Option<String>,
+    region: Option<String>,
+    country: Option<String>,
+    country_code: Option<String>,
+    isp: Option<String>,
+    org: Option<String>,
+    asn: Option<u32>,
+    timezone: Option<String>,
+}
+
+fn parse_plain_ip_response(body: &str, expect_v6: bool) -> Option<IpAddr> {
+    let trimmed = body.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+
+    let candidate = if let Ok(ip) = trimmed.parse::<IpAddr>() {
+        Some(ip)
+    } else {
+        trimmed.lines().find_map(|line| {
+            let line = line.trim();
+            line.strip_prefix("ip=")
+                .and_then(|rest| rest.trim().parse::<IpAddr>().ok())
+        })
+    }?;
+
+    if candidate.is_ipv6() != expect_v6 {
+        return None;
+    }
+    if !classify_ip_meta(candidate).is_public {
+        return None;
+    }
+    Some(candidate)
+}
+
+fn parse_asn_value(val: &Value) -> Option<u32> {
+    if let Some(num) = val.as_u64() {
+        return u32::try_from(num).ok();
+    }
+    if let Some(s) = val.as_str() {
+        let trimmed = s.trim();
+        let digits = trimmed
+            .strip_prefix("AS")
+            .or_else(|| trimmed.strip_prefix("as"))
+            .or_else(|| trimmed.strip_prefix("As"))
+            .or_else(|| trimmed.strip_prefix("aS"))
+            .unwrap_or(trimmed)
+            .trim();
+        if let Ok(num) = digits.parse::<u32>() {
+            return Some(num);
+        }
+    }
+    None
+}
+
+fn non_empty_str(obj: Option<&Value>, key: &str) -> Option<String> {
+    obj.and_then(|o| o.get(key))
+        .and_then(|v| v.as_str())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+}
+
+fn parse_public_ip_geo_json(val: &Value) -> Option<PublicIpGeoMeta> {
+    if val.get("success").and_then(|v| v.as_bool()) == Some(true) {
+        let conn = val.get("connection");
+        let tz = val.get("timezone");
+        return Some(PublicIpGeoMeta {
+            city: non_empty_str(Some(val), "city"),
+            region: non_empty_str(Some(val), "region"),
+            country: non_empty_str(Some(val), "country"),
+            country_code: non_empty_str(Some(val), "country_code"),
+            isp: non_empty_str(conn, "isp"),
+            org: non_empty_str(conn, "org"),
+            asn: conn.and_then(|c| c.get("asn")).and_then(parse_asn_value),
+            timezone: non_empty_str(tz, "id"),
+        });
+    }
+
+    if val.get("error").and_then(|v| v.as_bool()) != Some(true)
+        && (val.get("country_name").is_some()
+            || val.get("city").is_some()
+            || val.get("org").is_some())
+    {
+        let org = non_empty_str(Some(val), "org");
+        return Some(PublicIpGeoMeta {
+            city: non_empty_str(Some(val), "city"),
+            region: non_empty_str(Some(val), "region"),
+            country: non_empty_str(Some(val), "country_name"),
+            country_code: non_empty_str(Some(val), "country_code"),
+            isp: org.clone(),
+            org,
+            asn: val.get("asn").and_then(parse_asn_value),
+            timezone: non_empty_str(Some(val), "timezone"),
+        });
+    }
+
+    None
+}
+
+async fn detect_public_ipv4(http: &reqwest::Client) -> Option<(IpAddr, &'static str)> {
+    const IPV4_ENDPOINTS: &[(&str, &str)] = &[
+        ("https://api.ipify.org", "ipify"),
+        ("https://ipv4.icanhazip.com", "icanhazip"),
+        ("https://1.1.1.1/cdn-cgi/trace", "cloudflare"),
+    ];
+
+    for &(url, source) in IPV4_ENDPOINTS {
+        if let Ok(Ok(resp)) = timeout(Duration::from_secs(3), http.get(url).send()).await {
+            if resp.status().is_success() {
+                if let Ok(text) = resp.text().await {
+                    if let Some(ip) = parse_plain_ip_response(&text, false) {
+                        return Some((ip, source));
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+async fn detect_public_ipv6(http: &reqwest::Client) -> Option<(IpAddr, &'static str)> {
+    let first = timeout(
+        Duration::from_millis(2000),
+        http.get("https://api6.ipify.org").send(),
+    )
+    .await;
+
+    match first {
+        Ok(Ok(resp)) => {
+            if resp.status().is_success() {
+                if let Ok(text) = resp.text().await {
+                    if let Some(ip) = parse_plain_ip_response(&text, true) {
+                        return Some((ip, "ipify"));
+                    }
+                }
+            }
+        }
+        Ok(Err(err)) if !err.is_connect() && !err.is_timeout() => {}
+        _ => return None,
+    }
+
+    if let Ok(Ok(resp)) = timeout(
+        Duration::from_millis(2000),
+        http.get("https://ipv6.icanhazip.com").send(),
+    )
+    .await
+    {
+        if resp.status().is_success() {
+            if let Ok(text) = resp.text().await {
+                if let Some(ip) = parse_plain_ip_response(&text, true) {
+                    return Some((ip, "icanhazip"));
+                }
+            }
+        }
+    }
+
+    None
+}
+
+async fn fetch_public_ip_geo_meta(http: &reqwest::Client, ip: IpAddr) -> PublicIpGeoMeta {
+    let url = format!("https://ipwho.is/{ip}");
+    if let Ok(Ok(resp)) = timeout(Duration::from_secs(3), http.get(&url).send()).await {
+        if resp.status().is_success() {
+            if let Ok(bytes) = resp.bytes().await {
+                if let Ok(val) = serde_json::from_slice::<Value>(&bytes) {
+                    if let Some(meta) = parse_public_ip_geo_json(&val) {
+                        return meta;
+                    }
+                }
+            }
+        }
+    }
+
+    let fallback_url = format!("https://ipapi.co/{ip}/json/");
+    if let Ok(Ok(resp)) = timeout(Duration::from_secs(3), http.get(&fallback_url).send()).await {
+        if resp.status().is_success() {
+            if let Ok(bytes) = resp.bytes().await {
+                if let Ok(val) = serde_json::from_slice::<Value>(&bytes) {
+                    if let Some(meta) = parse_public_ip_geo_json(&val) {
+                        return meta;
+                    }
+                }
+            }
+        }
+    }
+
+    PublicIpGeoMeta::default()
+}
+
+pub async fn fetch_public_ip() -> PublicIpInfo {
+    let fetched_at = Utc::now().to_rfc3339();
+    let http = match reqwest::Client::builder()
+        .timeout(Duration::from_secs(4))
+        .user_agent("DomainTools/0.20 (Public IP)")
+        .build()
+    {
+        Ok(client) => client,
+        Err(e) => {
+            return PublicIpInfo {
+                ipv4: None,
+                ipv6: None,
+                primary_ip: None,
+                city: None,
+                region: None,
+                country: None,
+                country_code: None,
+                isp: None,
+                org: None,
+                asn: None,
+                timezone: None,
+                source: None,
+                fetched_at,
+                error: Some(format!("Failed to initialize HTTP client: {e}")),
+            };
+        }
+    };
+
+    let (v4_res, v6_res) = tokio::join!(detect_public_ipv4(&http), detect_public_ipv6(&http));
+
+    let mut ipv4 = v4_res.map(|(ip, _)| ip);
+    let mut ipv6 = v6_res.map(|(ip, _)| ip);
+    let mut primary_addr: Option<IpAddr> = ipv4.or(ipv6);
+    let mut source = v4_res
+        .map(|(_, s)| s.to_string())
+        .or_else(|| v6_res.map(|(_, s)| s.to_string()));
+    let mut geo = PublicIpGeoMeta::default();
+
+    if let Some(ip) = primary_addr {
+        geo = fetch_public_ip_geo_meta(&http, ip).await;
+    } else if let Ok(Ok(resp)) =
+        timeout(Duration::from_millis(3500), http.get("https://ipwho.is/").send()).await
+    {
+        if resp.status().is_success() {
+            if let Ok(bytes) = resp.bytes().await {
+                if let Ok(val) = serde_json::from_slice::<Value>(&bytes) {
+                    if val.get("success").and_then(|v| v.as_bool()) == Some(true) {
+                        if let Some(ip) = val
+                            .get("ip")
+                            .and_then(|v| v.as_str())
+                            .and_then(|s| s.trim().parse::<IpAddr>().ok())
+                            .filter(|ip| classify_ip_meta(*ip).is_public)
+                        {
+                            if ip.is_ipv4() {
+                                ipv4 = Some(ip);
+                            } else {
+                                ipv6 = Some(ip);
+                            }
+                            primary_addr = Some(ip);
+                            source = Some("ipwho.is".to_string());
+                            geo = parse_public_ip_geo_json(&val).unwrap_or_default();
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let primary_ip = primary_addr.map(|ip| ip.to_string());
+    let error = if primary_ip.is_none() {
+        Some("Unable to detect public IP address (offline or blocked).".to_string())
+    } else {
+        None
+    };
+
+    PublicIpInfo {
+        ipv4: ipv4.map(|ip| ip.to_string()),
+        ipv6: ipv6.map(|ip| ip.to_string()),
+        primary_ip,
+        city: geo.city,
+        region: geo.region,
+        country: geo.country,
+        country_code: geo.country_code,
+        isp: geo.isp,
+        org: geo.org,
+        asn: geo.asn,
+        timezone: geo.timezone,
+        source,
+        fetched_at,
+        error,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2220,5 +2504,88 @@ mod tests {
         assert!(findings.iter().any(|f| f.category == "Exposure"));
         assert!(findings.iter().any(|f| f.category == "Routing"));
         assert!(findings.iter().any(|f| f.category == "Reputation"));
+    }
+
+    #[test]
+    fn test_parse_plain_ip_response_v4_v6_and_trace() {
+        assert_eq!(
+            parse_plain_ip_response("  8.8.8.8 \n", false),
+            Some("8.8.8.8".parse().unwrap())
+        );
+        assert_eq!(
+            parse_plain_ip_response("2606:4700:4700::1111\n", true),
+            Some("2606:4700:4700::1111".parse().unwrap())
+        );
+
+        let trace_body = "fl=21f102\nh=1.1.1.1\nip=9.9.9.9\nts=1700000000.0\nvisit_scheme=https\n";
+        assert_eq!(
+            parse_plain_ip_response(trace_body, false),
+            Some("9.9.9.9".parse().unwrap())
+        );
+
+        // Family mismatch rejected
+        assert_eq!(parse_plain_ip_response("8.8.8.8", true), None);
+        assert_eq!(
+            parse_plain_ip_response("2606:4700:4700::1111", false),
+            None
+        );
+
+        // Private / loopback / TEST-NET / non-IP responses rejected
+        assert_eq!(parse_plain_ip_response("192.168.1.5", false), None);
+        assert_eq!(parse_plain_ip_response("127.0.0.1", false), None);
+        assert_eq!(parse_plain_ip_response("203.0.113.42", false), None);
+        assert_eq!(parse_plain_ip_response("::1", true), None);
+        assert_eq!(
+            parse_plain_ip_response("<html><body>502 Bad Gateway</body></html>", false),
+            None
+        );
+    }
+
+    #[test]
+    fn test_parse_public_ip_geo_json_ipwhois_and_ipapi() {
+        let ipwhois: Value = serde_json::json!({
+            "success": true,
+            "ip": "203.0.113.42",
+            "city": "Austin",
+            "region": "Texas",
+            "country": "United States",
+            "country_code": "US",
+            "connection": {
+                "asn": 7922,
+                "isp": "Comcast Cable",
+                "org": "Comcast"
+            },
+            "timezone": {
+                "id": "America/Chicago"
+            }
+        });
+        let meta1 = parse_public_ip_geo_json(&ipwhois).expect("ipwho.is should parse");
+        assert_eq!(meta1.city.as_deref(), Some("Austin"));
+        assert_eq!(meta1.region.as_deref(), Some("Texas"));
+        assert_eq!(meta1.country.as_deref(), Some("United States"));
+        assert_eq!(meta1.country_code.as_deref(), Some("US"));
+        assert_eq!(meta1.isp.as_deref(), Some("Comcast Cable"));
+        assert_eq!(meta1.org.as_deref(), Some("Comcast"));
+        assert_eq!(meta1.asn, Some(7922));
+        assert_eq!(meta1.timezone.as_deref(), Some("America/Chicago"));
+
+        let ipapi: Value = serde_json::json!({
+            "city": "San Jose",
+            "region": "California",
+            "country_name": "United States",
+            "country_code": "US",
+            "org": "Cloudflare, Inc.",
+            "asn": "AS13335",
+            "timezone": "America/Los_Angeles"
+        });
+        let meta2 = parse_public_ip_geo_json(&ipapi).expect("ipapi.co should parse");
+        assert_eq!(meta2.city.as_deref(), Some("San Jose"));
+        assert_eq!(meta2.region.as_deref(), Some("California"));
+        assert_eq!(meta2.country.as_deref(), Some("United States"));
+        assert_eq!(meta2.country_code.as_deref(), Some("US"));
+        assert_eq!(meta2.isp.as_deref(), Some("Cloudflare, Inc."));
+        assert_eq!(meta2.org.as_deref(), Some("Cloudflare, Inc."));
+        assert_eq!(meta2.asn, Some(13335));
+        assert_eq!(meta2.timezone.as_deref(), Some("America/Los_Angeles"));
     }
 }

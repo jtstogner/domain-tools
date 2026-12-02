@@ -637,6 +637,54 @@ pub async fn inspect_ip_tls(
     .await
 }
 
+pub async fn inspect_tls_at_ip(sni_host: &str, ip: IpAddr, port: u16) -> TlsReport {
+    inspect_ip_tls(ip, port, Some(sni_host), None).await
+}
+
+pub(crate) async fn fetch_peer_cert_chain_der(
+    sni_host: &str,
+    ip: Option<IpAddr>,
+    port: u16,
+) -> Result<Vec<Vec<u8>>, String> {
+    let trimmed = sni_host.trim();
+    let server_name = match ip {
+        Some(_) if trimmed.is_empty() => ServerName::IpAddress(ip.unwrap().into()),
+        _ => match ServerName::try_from(trimmed.to_string()) {
+            Ok(sn) => sn,
+            Err(e) => {
+                if let Some(addr) = ip {
+                    ServerName::IpAddress(addr.into())
+                } else {
+                    return Err(format!("Invalid TLS server name: {e}"));
+                }
+            }
+        },
+    };
+
+    let addr_target = match ip {
+        Some(addr) => std::net::SocketAddr::new(addr, port).to_string(),
+        None => format!("{trimmed}:{port}"),
+    };
+
+    let tcp = timeout(TCP_TIMEOUT, TcpStream::connect(&addr_target))
+        .await
+        .map_err(|_| format!("TCP connection to {addr_target} timed out."))?
+        .map_err(|e| format!("TCP connection to {addr_target} failed: {e}"))?;
+
+    let (connector, _) = build_permissive_tls_connector()?;
+    let tls_stream = timeout(TLS_TIMEOUT, connector.connect(server_name, tcp))
+        .await
+        .map_err(|_| format!("TLS handshake with {addr_target} timed out."))?
+        .map_err(|e| format!("TLS handshake with {addr_target} failed: {e}"))?;
+
+    let (_, conn) = tls_stream.get_ref();
+    let chain = conn
+        .peer_certificates()
+        .map(|certs| certs.iter().map(|c| c.as_ref().to_vec()).collect())
+        .unwrap_or_default();
+    Ok(chain)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

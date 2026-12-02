@@ -4,17 +4,26 @@ import type {
   AppUpdateInfo,
   AuditSnapshotInput,
   AuditSnapshotRecord,
+  AuthoritativeAuditReport,
   BulkDomainResult,
+  BulkIpScanReport,
+  ChangeLedgerEntry,
+  ChangeLedgerInput,
   CtHistoryReport,
   DmarcArchiveInput,
   DmarcArchiveRecord,
   DnsOnlyResult,
   DnsQueryReport,
   DnsTraceReport,
+  DomainNoteInput,
+  DomainNoteRecord,
   EmailDeliverabilityAudit,
   GeoDnsReport,
+  HttpWorkbenchReport,
+  HttpWorkbenchRequest,
   IpDeepScanReport,
   LinkCrawlReport,
+  LocalHostsSplitDnsReport,
   MonitorProbeRequest,
   MonitorProbeResult,
   PemDecodeReport,
@@ -23,6 +32,7 @@ import type {
   PortScanReport,
   ProviderCredentialSummary,
   ProviderZoneReport,
+  PublicIpInfo,
   QueryRequest,
   RedirectReport,
   RobotsFetchResult,
@@ -30,8 +40,10 @@ import type {
   SeoAuditReport,
   SiteComplianceReport,
   SmtpDeliverabilityReport,
+  StagingComparisonReport,
   StandaloneDnsblReport,
   TldAvailabilityReport,
+  TlsDeepAuditReport,
   TlsReport,
   TracerouteReport,
   TyposquatReport,
@@ -425,6 +437,103 @@ export async function providerListCredentials(): Promise<
 
 export async function providerDeleteCredential(provider: string): Promise<void> {
   return invoke<void>("provider_delete_credential", { provider });
+}
+
+export async function getPublicIp(): Promise<PublicIpInfo> {
+  return invoke<PublicIpInfo>("get_public_ip");
+}
+
+export async function probeHostOverride(
+  domain: string,
+  stagingIp: string,
+  path = "/",
+  scheme = "https",
+  compareLive = true,
+): Promise<StagingComparisonReport> {
+  return invoke<StagingComparisonReport>("probe_host_override", {
+    domain,
+    stagingIp,
+    path,
+    scheme,
+    compareLive,
+  });
+}
+
+export async function checkLocalHostsSplitDns(
+  domain: string,
+): Promise<LocalHostsSplitDnsReport> {
+  return invoke<LocalHostsSplitDnsReport>("check_local_hosts_split_dns", {
+    domain,
+  });
+}
+
+export async function runHttpWorkbench(
+  request: HttpWorkbenchRequest,
+): Promise<HttpWorkbenchReport> {
+  return invoke<HttpWorkbenchReport>("run_http_workbench", { request });
+}
+
+export async function runAuthoritativeAudit(
+  domain: string,
+): Promise<AuthoritativeAuditReport> {
+  return invoke<AuthoritativeAuditReport>("run_authoritative_audit", { domain });
+}
+
+export async function runTlsDeepAudit(
+  host: string,
+  port = 443,
+): Promise<TlsDeepAuditReport> {
+  return invoke<TlsDeepAuditReport>("run_tls_deep_audit", { host, port });
+}
+
+export async function bulkScanIps(inputs: string[]): Promise<BulkIpScanReport> {
+  return invoke<BulkIpScanReport>("bulk_scan_ips", { inputs });
+}
+
+export async function ledgerRecordEvents(
+  events: ChangeLedgerInput[],
+): Promise<number> {
+  return invoke<number>("ledger_record_events", { events });
+}
+
+export async function ledgerListEvents(
+  domain?: string | null,
+  eventType?: string | null,
+  limit = 200,
+): Promise<ChangeLedgerEntry[]> {
+  return invoke<ChangeLedgerEntry[]>("ledger_list_events", {
+    domain: domain?.trim() || null,
+    eventType: eventType?.trim() || null,
+    limit,
+  });
+}
+
+export async function ledgerClearEvents(
+  domain?: string | null,
+): Promise<number> {
+  return invoke<number>("ledger_clear_events", {
+    domain: domain?.trim() || null,
+  });
+}
+
+export async function domainNotesGet(
+  domain: string,
+): Promise<DomainNoteRecord | null> {
+  return invoke<DomainNoteRecord | null>("domain_notes_get", { domain });
+}
+
+export async function domainNotesList(): Promise<DomainNoteRecord[]> {
+  return invoke<DomainNoteRecord[]>("domain_notes_list");
+}
+
+export async function domainNotesSave(
+  note: DomainNoteInput,
+): Promise<DomainNoteRecord> {
+  return invoke<DomainNoteRecord>("domain_notes_save", { note });
+}
+
+export async function domainNotesDelete(domain: string): Promise<void> {
+  return invoke<void>("domain_notes_delete", { domain });
 }
 
 export async function saveExport(

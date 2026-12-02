@@ -23,6 +23,7 @@ export const ALL_INSPECTOR_TABS: InspectorTabMeta[] = [
   { id: "analytics", label: "Analytics" },
   { id: "diff", label: "DNS Diff & Cutover" },
   { id: "zone", label: "Zone & Sync" },
+  { id: "admin-ops", label: "Admin Ops" },
 ];
 
 export type TabPresetId = "all" | "agency" | "secops" | "email_dns" | "custom";
@@ -59,6 +60,7 @@ export const TAB_PRESETS: {
       "tls",
       "security",
       "whois",
+      "admin-ops",
     ],
   },
   {
@@ -79,6 +81,7 @@ export const TAB_PRESETS: {
       "ports",
       "whois",
       "site-audit",
+      "admin-ops",
     ],
   },
   {
@@ -94,6 +97,7 @@ export const TAB_PRESETS: {
       "whois",
       "diff",
       "zone",
+      "admin-ops",
     ],
   },
 ];

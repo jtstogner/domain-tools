@@ -29,6 +29,7 @@ import { PemDecoderTab } from "./utilities/PemDecoderTab";
 import { RecordBuilderTab } from "./utilities/RecordBuilderTab";
 import { RobotsTesterTab } from "./utilities/RobotsTesterTab";
 import { SecurityHeadersTab } from "./utilities/SecurityHeadersTab";
+import { HttpWorkbenchTab } from "./utilities/HttpWorkbenchTab";
 import { TldCheckerTab } from "./utilities/TldCheckerTab";
 import { TtlPlannerTab } from "./utilities/TtlPlannerTab";
 
@@ -47,6 +48,7 @@ type UtilToolId =
   | "email-headers"
   | "dmarc-viewer"
   | "security-headers"
+  | "http-workbench"
   | "pem"
   | "robots"
   | "cidr"
@@ -115,6 +117,13 @@ const TOOL_GROUPS: ToolGroup[] = [
         label: "Security Headers & CSP",
         shortDesc: "CSP builder/grader, HSTS preload, Permissions-Policy & server configs",
         icon: Shield,
+      },
+      {
+        id: "http-workbench",
+        label: "HTTP / CORS Workbench",
+        shortDesc: "Inspect CDN cache hits, CORS preflights, HTTP/3 & origin IP overrides",
+        icon: Globe2,
+        badge: "Live",
       },
       {
         id: "pem",
@@ -227,7 +236,7 @@ export function UtilitiesPanel({
           <Wrench className="h-4 w-4 text-sky-600 dark:text-sky-400" />
           <div>
             <h2 className="text-xs font-semibold text-ink">Utilities Suite</h2>
-            <p className="text-[10px] text-ink-muted">11 DNS, Email, Security &amp; Net tools</p>
+            <p className="text-[10px] text-ink-muted">12 DNS, Email, Security &amp; Net tools</p>
           </div>
         </div>
 
@@ -492,6 +501,10 @@ export function UtilitiesPanel({
 
         {activeTool === "security-headers" && (
           <SecurityHeadersTab currentReport={currentReport} onNotify={onNotify} />
+        )}
+
+        {activeTool === "http-workbench" && (
+          <HttpWorkbenchTab defaultDomain={defaultDomain} onNotify={onNotify} />
         )}
 
         {activeTool === "pem" && <PemDecoderTab onNotify={onNotify} />}

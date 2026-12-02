@@ -1,8 +1,8 @@
 # Domain Tools
 
-> **v0.20.2** · Cross-platform desktop DNS, security posture, SEO & performance auditing, IP intelligence, watchlist & uptime monitoring, Google Analytics 4 & Search Console reporting suite built with **Tauri v2**, **React 19**, **TypeScript**, **Rust**, and **SQLite**.
+> **v0.21.0** · Cross-platform desktop DNS, security posture, SEO & performance auditing, IP intelligence, watchlist & uptime monitoring, Google Analytics 4 & Search Console reporting suite built with **Tauri v2**, **React 19**, **TypeScript**, **Rust**, and **SQLite**.
 
-[![Version](https://img.shields.io/badge/version-0.20.2-0ea5e9.svg)](https://github.com/jtstogner/domain-tools/releases)
+[![Version](https://img.shields.io/badge/version-0.21.0-0ea5e9.svg)](https://github.com/jtstogner/domain-tools/releases)
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
 [![Built with Tauri](https://img.shields.io/badge/Tauri-v2-FFC131.svg)](https://v2.tauri.app/)
 
@@ -13,7 +13,7 @@
 ## Key Capabilities
 
 ### 1. Command Center, Palette & System Tray
-- **Unified Home Dashboard (`Home`):** Omnibox router (auto-dispatches domain lookups vs. IPv4/IPv6 Deep Scans), 4 live KPI cards, expiring SSL/domain summary, live GA4 site strip, recent alerts, and quick workspace launchers.
+- **Unified Home Dashboard (`Home`) & Live Public IP:** Omnibox router (auto-dispatches domain lookups vs. IPv4/IPv6 Deep Scans), persistent header/home **My Public IP** detection (`IPv4`, `IPv6`, ASN/ISP & location), 4 live KPI cards, expiring SSL/domain summary, live GA4 site strip, recent alerts, and quick workspace launchers.
 - **Global Command Palette (`Ctrl+K` / `Cmd+K`):** Instant fuzzy launcher for workspaces, inspector tabs, watched/GA4/recent domains, omnibox lookups, theme cycling, webhook settings, GA4 sync, cache clear, and update checks.
 - **System Tray Mode:** Minimize to system tray on close (`Tray` toggle) with live active GA4 user & watchlist alert tooltip counts.
 - **GitHub Release Update Checker:** Checks on startup (if 12h elapsed) and automatically re-checks every 12 hours while running, selecting OS-specific installers.
@@ -22,20 +22,21 @@
 - **Multi-Resolver DNS Queries & Customizable Tab Presets:** Query 17+ record types (`A`, `AAAA`, `CNAME`, `MX`, `TXT`, `NS`, `SOA`, `CAA`, `SRV`, `HTTPS`, `SVCB`, `PTR`, `TLSA`, `SSHFP`, `NAPTR`, `DNSKEY`, `DS`) across Cloudflare, Google, Quad9, System DNS, **DoH**, **DoT**, or custom resolvers, with **role-based Tab Presets** (*All Tools*, *Agency & Client Audit*, *Infra & SecOps*, *DNS & Mail Ops*).
 - **Propagation, Global Geo-DNS (ECS) & Recursive Delegation Trace:** Side-by-side propagation consensus matrix, concurrent regional **EDNS Client Subnet (ECS)** Geo-DNS checks across 6 global regions (+ custom subnet), live iterative root → TLD → authoritative delegation tracing, and nameserver SOA comparison.
 - **Email & Transport Security Audit:** Recursive **SPF** lookup tree & SPF flattening, **DMARC** policy parsing, multi-selector **DKIM** verification, **DNSSEC** validation, **MTA-STS**, **TLS-RPT**, **BIMI SVG Tiny-PS** & VMC validation, **SPF IP DNSBL reputation** checks, **DANE/TLSA**, and live **SMTP STARTTLS / FCrDNS** deliverability probing (up to 6 MX hosts).
-- **SSL/TLS & Certificate Transparency:** Live handshake inspection, cipher suite & chain validation, SAN extraction, and `crt.sh` CT log issuance history matched against CAA policies.
+- **SSL/TLS, Protocol Matrix & Certificate Transparency:** Live handshake inspection, **TLS 1.0–1.3 Protocol Matrix**, **OCSP stapling** & **AIA OCSP / CRL** revocation reachability audit, cipher suite & chain validation, SAN extraction, and `crt.sh` CT log issuance history matched against CAA policies.
 - **Domain Health, History Snapshots & Actionable Ticket Export:** Automated 100-point health score (`A`–`F`), 10+ DNSBL spam checks, authoritative NS provider detection with copyable remediation snippets, **SQLite audit snapshots**, **"Before vs. After"** client progress HTML comparison, and role-grouped ticket export (**GitHub Issues**, **Linear**, **Jira**, **CSV**).
 - **Deep Site Compliance, `.well-known` & AI Bot Policy (`Site Audit`):** Same-origin **Broken Link & Redirect Chain Spider**, **Accessibility (WCAG 2.1 AA)** checker, **Privacy, Third-Party Tracker & CMP/Consent** detector, **Subresource Integrity (SRI SHA-384)** generator & outdated JS library detector, **Content Security Policy (CSP)** analyzer + starter policy builder, RFC 9116 **`security.txt`**, `ads.txt`, AASA/AssetLinks, **`llms.txt`**, and **AI Crawler (`robots.txt`)** policy audits.
 - **SEO, Social Card Preview & Sitemap Inspector:** Canonical tags, robots/meta directives, `hreflang`, **JSON-LD** schema blocks, Google SERP & Facebook/X social preview cards, heading/image audit, and XML `sitemap.xml` sampler.
 - **Performance, Asset Weight & PageSpeed Insights:** HTML TTFB, Brotli/gzip compression, parser-blocking `<script>` detection, concurrent top asset sizing, optional **Google PageSpeed Insights v5** (Mobile Lighthouse scores & Core Web Vitals), and SQLite audit trend history.
 - **DNS IaC, Read-Only Provider Zone Sync & Branded Executive Reports:** Export zones as **BIND**, **Cloudflare Import**, or **Terraform HCL**, pull full authoritative zones via read-only API (**Cloudflare**, **AWS Route 53**, **DigitalOcean**) to uncover hidden/proxied origins vs. public DNS, and generate white-labeled HTML/Print-PDF executive audit reports with embedded **Infrastructure Topology Diagrams**.
+- **Admin Ops Suite (`Admin Ops`):** Side-by-side **Staging (`--resolve`)** Live vs. candidate IP comparison, local **`hosts` File & Split-Horizon DNS** detector with OS DNS-flush commands, direct **Authoritative NS & `AXFR` Delegation Audit**, automatic **Connected SaaS & TXT Verification Inventory** (35+ providers), and SQLite per-domain **CMDB Notes** backed up in `.dtbackup`.
 - **Network Topology Map, WHOIS Transfer Readiness, Subdomains, Lookalikes & Cutover Watcher:** Interactive SVG **Infrastructure Topology Map**, ASN/BGP & **RPKI ROA**, passive subdomain & dangling-CNAME takeover checks, lookalike scanner, TCP port probing, **Registrar Transfer & Lock Readiness** checks, **Migration Cutover Watcher** with pre-cutover TTL/DNSSEC checklist & live convergence tracking, website tech fingerprinting, **DNS Diff**, and per-domain **IndexedDB + LRU caching**.
 
-### 3. IP Deep Scan
-- Inspect any IPv4 or IPv6 literal (automatically routed from the main query bar or 1-click links in Network/Utilities tabs).
+### 3. IP Deep Scan & Bulk CIDR Triage
+- Inspect any IPv4 or IPv6 literal (or batch-triage up to 64 IPs / `/24`–`/32` CIDRs in **Bulk IP / CIDR Triage** mode with CSV export).
 - Aggregates **PTR / FCrDNS**, **ASN / BGP prefix & RPKI ROA**, **RDAP** ownership/abuse contacts, geolocation, Tor exit & **DNSBL** reputation, **Shodan InternetDB** open ports/CVEs/tags, live TCP port & banner probing, TLS certificate inspection, HTTP/HTTPS header probes, and synthesized security posture findings.
 
-### 4. Watchlist, Portfolios, Fleet Search, Renewal Calendar & Webhooks
-- **Watchlist & Drift Monitoring:** Save domains with per-domain check intervals (`1m`–`24h`), pause controls, global and per-domain notification muting for specific watch events (e.g., Registrar, Nameserver, `A`/`AAAA`/`MX` IP changes, SSL, SPF/DMARC/DNSSEC, HTTP status), and drift tracking across `A`/`AAAA`/`MX`/`NS` records, SSL validity & expiry, SPF/DMARC/DNSSEC posture, registrar/WHOIS expiry, and HTTP status.
+### 4. Watchlist, Ledger, Portfolios, Fleet Search, Renewal Calendar & Webhooks
+- **Watchlist, Maintenance Snooze & Drift Monitoring:** Save domains with per-domain check intervals (`1m`–`24h`), pause controls, **Temporary Maintenance Windows (`1h` / `4h` / `24h`)**, global and per-domain notification muting for specific watch events (including Newly Exposed Ports & Subdomains, Registrar, Nameserver, `A`/`AAAA`/`MX` IP changes, SSL, SPF/DMARC/DNSSEC, HTTP status), **Persistent SQLite Change Ledger**, and **Registrar CSV / BIND Zone Import**.
 - **Client Portfolios & Cross-Fleet Search (`Fleet Search`):** Organize client domains into portfolios with `.html` Executive Rollups, and query across Watchlist, Portfolios, and cached reports with instant filters (`DMARC != reject`, `SSL < 30d`, `Risky Ports`, `DNSSEC Unsigned`, provider hints).
 - **Renewal & Expiration Calendar (`.ics` Export):** Monthly calendar + urgency timeline unifying SSL certificate and domain WHOIS expiration dates across watched and cached domains with one-click `.ics` calendar export.
 - **Webhook Alert Destinations & Scheduled Archiving / Encrypted Backup:** Push real-time Watchlist drift, Uptime down, GA4 flagged-page, cutover convergence, scheduled audit, and visitor arrival events to **Slack**, **Discord**, **Microsoft Teams**, **ntfy.sh**, or generic JSON webhooks; configure automated scheduled audit archiving (HTML/Markdown) and PBKDF2-SHA256 + AES-256-GCM password-encrypted `.dtbackup` export/restore.
@@ -50,7 +51,7 @@
 ### 6. Bulk Checker, Live Monitor (SQLite SLA) & Utilities Suite
 - **Bulk Checker & Side-by-Side Comparison:** Concurrent DNS/SSL/email/WHOIS checks across up to 100 domains with 1-click Watchlist saving, plus side-by-side comparison of 2–4 peer/competitor domains with Markdown export.
 - **Live Monitor & Persistent SQLite SLA:** Continuous HTTPS, TCP, or DNS probing persisted to `uptime_samples` with **24h / 7d / 30d SLA** percentages, P95 latency, downtime incident ranges, and webhook outage alerts.
-- **Utilities (11 Tools):** CIDR Calculator, Standalone DNSBL Checker, DMARC XML Report Viewer (with SQLite pass-rate trend archive), Email Header Analyzer, PEM / X.509 / CSR Decoder, DNS Record Builder, `robots.txt` Tester, Security Headers Analyzer, TLD Availability Checker, DNS TTL Planner, and Saved Cache Manager.
+- **Utilities (12 Tools):** CIDR Calculator, Standalone DNSBL Checker, DMARC XML Report Viewer (with SQLite pass-rate trend archive), Email Header Analyzer, PEM / X.509 / CSR Decoder, DNS Record Builder, `robots.txt` Tester, Security Headers Analyzer, **HTTP / CORS & Cache Workbench**, TLD Availability Checker, DNS TTL Planner, and Saved Cache Manager.
 
 ---
 

@@ -20,6 +20,8 @@ export interface WatchlistSnapshot {
   registrar: string | null;
   httpStatus?: number | null;
   finalUrl?: string | null;
+  openPorts?: number[];
+  subdomains?: string[];
   healthGrade?: string;
   healthScore?: number;
 }
@@ -41,7 +43,9 @@ export type WatchEventType =
   | "spf"
   | "dmarc"
   | "dnssec"
-  | "http_status";
+  | "http_status"
+  | "ports"
+  | "subdomains";
 
 export const WATCH_EVENT_OPTIONS: {
   id: WatchEventType;
@@ -115,6 +119,18 @@ export const WATCH_EVENT_OPTIONS: {
     shortLabel: "HTTP Status",
     description: "HTTP 4xx/5xx or unreachable availability changes",
   },
+  {
+    id: "ports",
+    label: "Exposed Ports",
+    shortLabel: "Ports",
+    description: "Newly opened TCP ports detected on scan",
+  },
+  {
+    id: "subdomains",
+    label: "Subdomain Surface",
+    shortLabel: "Subdomains",
+    description: "Newly discovered subdomains in CT / enumeration",
+  },
 ];
 
 const VALID_WATCH_EVENT_TYPES = new Set<WatchEventType>(
@@ -128,6 +144,8 @@ export interface WatchlistEntry {
   paused?: boolean;
   intervalMinutes?: number | null;
   mutedEvents?: WatchEventType[];
+  maintenanceUntil?: string | null;
+  maintenanceReason?: string | null;
   lastCheckedAt?: string | null;
   lastNotifiedDriftKeys?: string[];
   baseline: WatchlistSnapshot | null;
@@ -333,6 +351,22 @@ export function snapshotFromReport(report: DnsQueryReport): WatchlistSnapshot {
     registrar: report.whois?.registrar ?? null,
     httpStatus: report.website?.http_status ?? null,
     finalUrl: report.website?.final_url ?? report.redirects?.canonical_url ?? null,
+    openPorts: Array.from(
+      new Set(
+        report.ports.ports
+          .filter((p) => p.status === "open")
+          .map((p) => p.port),
+      ),
+    ).sort((a, b) => a - b),
+    subdomains: report.subdomains
+      ? Array.from(
+          new Set(
+            report.subdomains.subdomains.map((s) =>
+              s.subdomain.trim().toLowerCase(),
+            ),
+          ),
+        ).sort()
+      : undefined,
     healthGrade: report.health?.grade,
     healthScore: report.health?.score,
   };
@@ -545,6 +579,38 @@ export function computeDrifts(
     });
   }
 
+  const RISKY_PORTS = new Set([
+    21, 22, 23, 139, 445, 1433, 2375, 3306, 3389, 5432, 5900, 6379, 9200, 11211,
+    27017,
+  ]);
+  if (baseline.openPorts !== undefined && next.openPorts !== undefined) {
+    const basePorts = new Set(baseline.openPorts);
+    const newlyOpened = next.openPorts.filter((p) => !basePorts.has(p));
+    if (newlyOpened.length > 0) {
+      const risky = newlyOpened.filter((p) => RISKY_PORTS.has(p));
+      drifts.push({
+        field: "Exposed Ports",
+        severity: risky.length > 0 ? "critical" : "warning",
+        message: `Newly exposed port(s): ${newlyOpened.join(", ")}${risky.length > 0 ? ` (risky: ${risky.join(", ")})` : ""}`,
+      });
+    }
+  }
+
+  if (baseline.subdomains !== undefined && next.subdomains !== undefined) {
+    const baseSubs = new Set(baseline.subdomains);
+    const newlyFound = next.subdomains.filter((s) => !baseSubs.has(s));
+    if (newlyFound.length > 0) {
+      const preview = newlyFound.slice(0, 5).join(", ");
+      const extra =
+        newlyFound.length > 5 ? ` (+${newlyFound.length - 5} more)` : "";
+      drifts.push({
+        field: "Subdomains",
+        severity: "warning",
+        message: `${newlyFound.length} new subdomain(s): ${preview}${extra}`,
+      });
+    }
+  }
+
   return drifts;
 }
 
@@ -576,6 +642,10 @@ export function driftEventType(drift: WatchlistDrift): WatchEventType | null {
       return "dnssec";
     case "HTTP Status":
       return "http_status";
+    case "Exposed Ports":
+      return "ports";
+    case "Subdomains":
+      return "subdomains";
     default:
       return null;
   }
@@ -663,6 +733,41 @@ export function formatCountdown(targetMs: number, nowMs = Date.now()): string {
   const hrs = Math.floor(mins / 60);
   const remMins = mins % 60;
   return remMins > 0 ? `in ${hrs}h ${remMins}m` : `in ${hrs}h`;
+}
+
+export function isInMaintenance(
+  entry: Pick<WatchlistEntry, "maintenanceUntil">,
+  nowMs = Date.now(),
+): boolean {
+  if (!entry.maintenanceUntil) return false;
+  const untilMs = Date.parse(entry.maintenanceUntil);
+  return Number.isFinite(untilMs) && untilMs > nowMs;
+}
+
+export function formatMaintenanceRemaining(
+  untilIso: string,
+  nowMs = Date.now(),
+): string {
+  const untilMs = Date.parse(untilIso);
+  if (!Number.isFinite(untilMs) || untilMs <= nowMs) return "expired";
+  const mins = Math.max(1, Math.round((untilMs - nowMs) / 60000));
+  if (mins < 60) return `${mins}m left`;
+  const hrs = Math.floor(mins / 60);
+  const rem = mins % 60;
+  return rem > 0 ? `${hrs}h ${rem}m left` : `${hrs}h left`;
+}
+
+export function isDomainInMaintenance(
+  domain: string,
+  entries: WatchlistEntry[],
+  nowMs = Date.now(),
+): boolean {
+  const clean = normalizeWatchDomain(domain);
+  if (!clean) return false;
+  return entries.some(
+    (e) =>
+      normalizeWatchDomain(e.domain) === clean && isInMaintenance(e, nowMs),
+  );
 }
 
 export function playAlertChime(): void {

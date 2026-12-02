@@ -8,10 +8,12 @@ import {
   CheckCircle2,
   Clock,
   Download,
+  FileSpreadsheet,
   FileText,
   Filter,
   FolderKanban,
   History,
+  Loader2,
   Pause,
   Play,
   Plus,
@@ -21,20 +23,24 @@ import {
   Volume2,
   VolumeX,
 } from "lucide-react";
-import { type ChangeEvent, useMemo, useRef, useState } from "react";
-import { saveExport } from "../lib/api";
+import { type ChangeEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ledgerClearEvents, ledgerListEvents, saveExport } from "../lib/api";
 import { FleetSearchPanel } from "./FleetSearchPanel";
 import { PortfoliosPanel } from "./PortfoliosPanel";
 import { RenewalCalendarPanel } from "./RenewalCalendarPanel";
 import { formatRelativeAge } from "../lib/domainCache";
+import { loadPortfolios, savePortfolios } from "../lib/portfolios";
+import { parseRegistrarImportText } from "../lib/registrarImport";
 import {
   computeDrifts,
   driftEventType,
   filterAlertableDrifts,
   formatCountdown,
+  formatMaintenanceRemaining,
   getDriftMuteSource,
   getEffectiveIntervalMinutes,
   getNextCheckTimestamp,
+  isInMaintenance,
   normalizeWatchDomain,
   playAlertChime,
   WATCH_EVENT_OPTIONS,
@@ -45,6 +51,7 @@ import {
   type WatchlistIntervalMinutes,
   type WatchlistSettings,
 } from "../lib/watchlist";
+import type { ChangeLedgerEntry } from "../types/dns";
 
 interface WatchlistPanelProps {
   entries: WatchlistEntry[];
@@ -63,7 +70,7 @@ interface WatchlistPanelProps {
   onNotify: (msg: string) => void;
 }
 
-type WatchlistSubTab = "domains" | "calendar" | "portfolios" | "fleet" | "alerts";
+type WatchlistSubTab = "domains" | "ledger" | "calendar" | "portfolios" | "fleet" | "alerts";
 
 function parseDomainsInput(raw: string): string[] {
   const parts = raw
@@ -98,6 +105,22 @@ export function WatchlistPanel({
   const [showGlobalMutes, setShowGlobalMutes] = useState(false);
   const [muteEditorDomain, setMuteEditorDomain] = useState<string | null>(null);
   const [alertFilter, setAlertFilter] = useState<"all" | "unread">("all");
+
+  // Persistent Change Ledger state
+  const [ledgerEntries, setLedgerEntries] = useState<ChangeLedgerEntry[]>([]);
+  const [ledgerLoading, setLedgerLoading] = useState(false);
+  const [ledgerSearch, setLedgerSearch] = useState("");
+  const [ledgerTypeFilter, setLedgerTypeFilter] = useState("all");
+
+  // Registrar CSV / BIND Zone Importer state
+  const [showCsvImport, setShowCsvImport] = useState(false);
+  const [csvImportText, setCsvImportText] = useState("");
+  const [csvTarget, setCsvTarget] = useState<"watchlist" | "portfolio" | "both">(
+    "both",
+  );
+  const [csvPortfolioName, setCsvPortfolioName] = useState("Imported Portfolio");
+  const csvFileRef = useRef<HTMLInputElement>(null);
+
   const [notifPerm, setNotifPerm] = useState<string>(() => {
     if (typeof window === "undefined" || !("Notification" in window)) {
       return "unavailable";
@@ -106,6 +129,24 @@ export function WatchlistPanel({
   });
 
   const importRef = useRef<HTMLInputElement>(null);
+
+  const refreshLedger = useCallback(async () => {
+    setLedgerLoading(true);
+    try {
+      const rows = await ledgerListEvents(null, ledgerTypeFilter, 300);
+      setLedgerEntries(rows);
+    } catch {
+      // Ignore outside Tauri
+    } finally {
+      setLedgerLoading(false);
+    }
+  }, [ledgerTypeFilter]);
+
+  useEffect(() => {
+    if (subTab === "ledger") {
+      void refreshLedger();
+    }
+  }, [subTab, refreshLedger]);
 
   const handleAdd = (e: React.FormEvent) => {
     e.preventDefault();
@@ -221,6 +262,86 @@ export function WatchlistPanel({
       ),
     );
     onNotify(`Cleared event mutes for ${domain}`);
+  };
+
+  const handleSetMaintenance = (domain: string, hours: number | null) => {
+    const maintenanceUntil =
+      hours && hours > 0
+        ? new Date(Date.now() + hours * 3600 * 1000).toISOString()
+        : null;
+    onUpdateEntries(
+      entries.map((e) =>
+        e.domain === domain
+          ? {
+              ...e,
+              maintenanceUntil,
+              maintenanceReason: maintenanceUntil ? `Snoozed ${hours}h` : null,
+            }
+          : e,
+      ),
+    );
+    onNotify(
+      maintenanceUntil
+        ? `Snoozed Watchlist & Monitor alerts for ${domain} (${hours}h)`
+        : `Ended maintenance window for ${domain}`,
+    );
+  };
+
+  const parsedCsvCandidates = useMemo(
+    () => parseRegistrarImportText(csvImportText),
+    [csvImportText],
+  );
+
+  const handleCsvFileSelect = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    const text = await file.text();
+    setCsvImportText(text);
+    setShowCsvImport(true);
+  };
+
+  const handleApplyCsvImport = () => {
+    if (parsedCsvCandidates.length === 0) {
+      onNotify("No valid domains found in CSV / Zone input");
+      return;
+    }
+    const domains = parsedCsvCandidates.map((c) => c.domain);
+    if (csvTarget === "watchlist" || csvTarget === "both") {
+      onAddDomains(domains);
+    }
+    if (csvTarget === "portfolio" || csvTarget === "both") {
+      const portfolios = loadPortfolios();
+      const now = new Date().toISOString();
+      const targetName = csvPortfolioName.trim() || "Imported Portfolio";
+      const existing = portfolios.find(
+        (p) => p.name.toLowerCase() === targetName.toLowerCase(),
+      );
+      if (existing) {
+        const merged = Array.from(new Set([...existing.domains, ...domains]));
+        savePortfolios(
+          portfolios.map((p) =>
+            p.id === existing.id ? { ...p, domains: merged, updatedAt: now } : p,
+          ),
+        );
+      } else {
+        savePortfolios([
+          {
+            id: `pf-${Date.now()}`,
+            name: targetName,
+            clientName: "",
+            notes: "Imported from registrar CSV / zone list",
+            domains,
+            createdAt: now,
+            updatedAt: now,
+          },
+          ...portfolios,
+        ]);
+      }
+    }
+    onNotify(`Imported ${domains.length} domain(s)`);
+    setCsvImportText("");
+    setShowCsvImport(false);
   };
 
   const handleEnableAlerts = async () => {
@@ -352,6 +473,21 @@ export function WatchlistPanel({
             onChange={(e) => void handleImportJson(e)}
             className="hidden"
           />
+          <input
+            ref={csvFileRef}
+            type="file"
+            accept=".csv,.tsv,.txt,.zone"
+            onChange={(e) => void handleCsvFileSelect(e)}
+            className="hidden"
+          />
+          <button
+            type="button"
+            onClick={() => setShowCsvImport((v) => !v)}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-line-strong bg-surface-alt px-3 py-1.5 text-xs font-medium text-ink-secondary hover:text-ink"
+          >
+            <FileSpreadsheet className="h-3.5 w-3.5" />
+            Import CSV / Zone
+          </button>
           <button
             type="button"
             onClick={() => importRef.current?.click()}
@@ -573,6 +709,80 @@ export function WatchlistPanel({
         </div>
       )}
 
+      {showCsvImport && (
+        <div className="space-y-3 rounded-xl border border-line bg-surface p-4 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <div className="font-semibold text-ink">
+                Registrar CSV / BIND Zone Domain Importer
+              </div>
+              <div className="text-[11px] text-ink-muted">
+                Supports registrar CSV exports (Cloudflare, GoDaddy, Namecheap, Route 53), BIND zone files (<span className="font-mono">$ORIGIN</span> / <span className="font-mono">SOA</span>), or plain domain lists.
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => csvFileRef.current?.click()}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-surface-alt px-3 py-1 text-[11px] font-medium text-ink-secondary hover:text-ink"
+            >
+              <Upload className="h-3 w-3" />
+              Load .csv / .zone file
+            </button>
+          </div>
+          <textarea
+            rows={4}
+            value={csvImportText}
+            onChange={(e) => setCsvImportText(e.target.value)}
+            placeholder={"domain,registrar,expiry\nexample.com,Cloudflare,2027-04-10\nacme.org,Namecheap,2026-12-30"}
+            className="w-full rounded-lg border border-line-strong bg-canvas p-2.5 font-mono text-[11px] text-ink focus:border-sky-500 focus:outline-none"
+          />
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <select
+                value={csvTarget}
+                onChange={(e) =>
+                  setCsvTarget(e.target.value as "watchlist" | "portfolio" | "both")
+                }
+                className="rounded-md border border-line bg-canvas px-2.5 py-1 text-[11px] text-ink"
+              >
+                <option value="both">Add to Watchlist &amp; Portfolio</option>
+                <option value="watchlist">Watchlist Only</option>
+                <option value="portfolio">Portfolio Only</option>
+              </select>
+              {(csvTarget === "portfolio" || csvTarget === "both") && (
+                <input
+                  type="text"
+                  value={csvPortfolioName}
+                  onChange={(e) => setCsvPortfolioName(e.target.value)}
+                  placeholder="Portfolio name"
+                  className="rounded-md border border-line bg-canvas px-2.5 py-1 text-[11px] text-ink"
+                />
+              )}
+              <span className="text-[11px] text-ink-muted">
+                Detected {parsedCsvCandidates.length} valid domain(s)
+              </span>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setShowCsvImport(false)}
+                className="rounded-md px-2.5 py-1 text-[11px] text-ink-muted hover:text-ink"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={parsedCsvCandidates.length === 0}
+                onClick={handleApplyCsvImport}
+                className="rounded-lg bg-sky-600 px-3.5 py-1 text-[11px] font-semibold text-white hover:bg-sky-500 disabled:opacity-40"
+              >
+                Import {parsedCsvCandidates.length} Domain(s)
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Add Domain Form & Summary */}
       <div className="grid grid-cols-1 gap-3 lg:grid-cols-5">
         <div className="space-y-2 rounded-xl border border-line bg-surface p-3 lg:col-span-2">
@@ -668,6 +878,18 @@ export function WatchlistPanel({
         >
           <Bookmark className="h-3.5 w-3.5" />
           Watched Domains ({entries.length})
+        </button>
+        <button
+          type="button"
+          onClick={() => setSubTab("ledger")}
+          className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition ${
+            subTab === "ledger"
+              ? "bg-sky-500/15 text-sky-700 ring-1 ring-sky-500/30 dark:text-sky-300"
+              : "text-ink-muted hover:bg-surface-alt hover:text-ink"
+          }`}
+        >
+          <FileText className="h-3.5 w-3.5" />
+          Change Ledger
         </button>
         <button
           type="button"
@@ -778,6 +1000,20 @@ export function WatchlistPanel({
                         </span>
                       )}
 
+                      {isInMaintenance(entry) && entry.maintenanceUntil && (
+                        <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-500/40 bg-amber-500/15 px-2 py-0.5 text-[10px] font-semibold text-amber-700 dark:text-amber-300">
+                          <Clock className="h-3 w-3" />
+                          Maintenance · {formatMaintenanceRemaining(entry.maintenanceUntil)}
+                          <button
+                            type="button"
+                            onClick={() => handleSetMaintenance(entry.domain, null)}
+                            className="ml-0.5 rounded bg-surface/80 px-1 text-[9px] hover:text-ink"
+                          >
+                            End
+                          </button>
+                        </span>
+                      )}
+
                       {hasActiveDrifts ? (
                         <span className="inline-flex items-center gap-1 rounded-full border border-amber-500/40 bg-amber-500/15 px-2 py-0.5 text-[11px] font-semibold text-amber-700 dark:text-amber-300">
                           <AlertTriangle className="h-3 w-3" />
@@ -881,6 +1117,27 @@ export function WatchlistPanel({
                           </span>
                         )}
                       </button>
+
+                      <select
+                        value=""
+                        onChange={(e) => {
+                          const v = e.target.value;
+                          if (!v) return;
+                          if (v === "clear") {
+                            handleSetMaintenance(entry.domain, null);
+                          } else {
+                            handleSetMaintenance(entry.domain, Number.parseInt(v, 10));
+                          }
+                        }}
+                        title="Temporary maintenance snooze (silences alerts & webhooks until window expires)"
+                        className="rounded-md border border-line-strong bg-surface-alt px-2 py-1 text-[11px] text-ink-secondary"
+                      >
+                        <option value="">Snooze</option>
+                        <option value="1">1h Maint.</option>
+                        <option value="4">4h Maint.</option>
+                        <option value="24">24h Maint.</option>
+                        {isInMaintenance(entry) && <option value="clear">End Maint.</option>}
+                      </select>
 
                       <button
                         type="button"
@@ -1161,6 +1418,163 @@ export function WatchlistPanel({
           onInspectDomain={onInspectDomain}
           onNotify={onNotify}
         />
+      )}
+
+      {/* Persistent Change History Ledger (SQLite) */}
+      {subTab === "ledger" && (
+        <div className="space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-line bg-surface p-3 text-xs">
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                type="text"
+                value={ledgerSearch}
+                onChange={(e) => setLedgerSearch(e.target.value)}
+                placeholder="Filter domain or message..."
+                className="rounded-lg border border-line bg-canvas px-3 py-1 text-xs text-ink"
+              />
+              <select
+                value={ledgerTypeFilter}
+                onChange={(e) => setLedgerTypeFilter(e.target.value)}
+                className="rounded-lg border border-line bg-canvas px-2.5 py-1 text-xs text-ink"
+              >
+                <option value="all">All Event Types</option>
+                {WATCH_EVENT_OPTIONS.map((o) => (
+                  <option key={o.id} value={o.id}>
+                    {o.shortLabel}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => void refreshLedger()}
+                disabled={ledgerLoading}
+                className="inline-flex items-center gap-1 rounded-md border border-line bg-surface-alt px-2.5 py-1 text-[11px] text-ink-secondary hover:text-ink"
+              >
+                {ledgerLoading ? (
+                  <Loader2 className="h-3 w-3 animate-spin" />
+                ) : (
+                  <RefreshCw className="h-3 w-3" />
+                )}
+                Refresh
+              </button>
+              <button
+                type="button"
+                disabled={ledgerEntries.length === 0}
+                onClick={() => {
+                  const csv = [
+                    ["Timestamp", "Domain", "Event Type", "Field", "Severity", "Source", "Muted", "Message"].join(","),
+                    ...ledgerEntries.map((r) =>
+                      [
+                        r.detected_at,
+                        r.domain,
+                        r.event_type,
+                        `"${r.field}"`,
+                        r.severity,
+                        r.source,
+                        r.muted ? "yes" : "no",
+                        `"${r.message.replace(/"/g, '""')}"`,
+                      ].join(","),
+                    ),
+                  ].join("\n");
+                  void saveExport("change-ledger.csv", "csv", csv).then((ok) => {
+                    if (ok) onNotify("Exported change-ledger.csv");
+                  });
+                }}
+                className="inline-flex items-center gap-1 rounded-md border border-line bg-surface-alt px-2.5 py-1 text-[11px] text-ink-secondary hover:text-ink disabled:opacity-40"
+              >
+                <Download className="h-3 w-3" />
+                CSV
+              </button>
+              <button
+                type="button"
+                disabled={ledgerEntries.length === 0}
+                onClick={() => {
+                  void ledgerClearEvents(null).then(() => {
+                    setLedgerEntries([]);
+                    onNotify("Cleared change ledger");
+                  });
+                }}
+                className="rounded-md border border-line bg-surface-alt px-2.5 py-1 text-[11px] text-ink-muted hover:text-rose-600 disabled:opacity-40 dark:hover:text-rose-300"
+              >
+                Clear
+              </button>
+            </div>
+          </div>
+
+          {(() => {
+            const q = ledgerSearch.trim().toLowerCase();
+            const rows = q
+              ? ledgerEntries.filter(
+                  (r) =>
+                    r.domain.toLowerCase().includes(q) ||
+                    r.message.toLowerCase().includes(q) ||
+                    r.field.toLowerCase().includes(q),
+                )
+              : ledgerEntries;
+            if (rows.length === 0) {
+              return (
+                <div className="rounded-xl border border-dashed border-line bg-surface/60 px-6 py-12 text-center text-xs text-ink-muted">
+                  No change events recorded yet. Detected Watchlist and Inspector configuration drifts are automatically logged here in SQLite.
+                </div>
+              );
+            }
+            return (
+              <div className="overflow-x-auto rounded-xl border border-line bg-surface">
+                <table className="w-full text-left text-xs">
+                  <thead className="border-b border-line bg-surface-alt text-[11px] uppercase text-ink-muted">
+                    <tr>
+                      <th className="px-3 py-2">When</th>
+                      <th className="px-3 py-2">Domain</th>
+                      <th className="px-3 py-2">Field</th>
+                      <th className="px-3 py-2">Detail</th>
+                      <th className="px-3 py-2">Source</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-line">
+                    {rows.map((r) => (
+                      <tr key={r.id} className="hover:bg-surface-alt/50">
+                        <td className="whitespace-nowrap px-3 py-2 font-mono text-[11px] text-ink-muted">
+                          {new Date(r.detected_at).toLocaleString()}
+                        </td>
+                        <td className="px-3 py-2">
+                          <button
+                            type="button"
+                            onClick={() => onInspectDomain(r.domain)}
+                            className="font-mono font-semibold text-sky-700 hover:underline dark:text-sky-300"
+                          >
+                            {r.domain}
+                          </button>
+                        </td>
+                        <td className="px-3 py-2">
+                          <span
+                            className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
+                              r.muted
+                                ? "bg-surface-alt text-ink-muted"
+                                : r.severity === "critical"
+                                  ? "bg-rose-500/15 text-rose-700 dark:text-rose-300"
+                                  : "bg-amber-500/15 text-amber-700 dark:text-amber-300"
+                            }`}
+                          >
+                            {r.field}
+                            {r.muted ? " (muted)" : ""}
+                          </span>
+                        </td>
+                        <td className="px-3 py-2 text-[11px] text-ink">
+                          {r.message}
+                        </td>
+                        <td className="px-3 py-2 font-mono text-[10px] uppercase text-ink-muted">
+                          {r.source}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            );
+          })()}
+        </div>
       )}
 
       {/* Sub-Tab 3: Alert History */}

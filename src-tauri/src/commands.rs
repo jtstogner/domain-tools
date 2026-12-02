@@ -10,15 +10,17 @@ use crate::analytics::models::{
 use crate::analytics::{ga4, gsc, AnalyticsState};
 use crate::dns;
 use crate::models::{
-    AuditSnapshotInput, AuditSnapshotRecord, BulkDomainResult, CtHistoryReport,
-    DmarcArchiveInput, DmarcArchiveRecord, DnsOnlyResult, DnsQueryReport, DnsTraceReport,
-    EmailDeliverabilityAudit, GeoDnsReport, IpDeepScanReport, LinkCrawlReport, MonitorProbeRequest,
-    MonitorProbeResult, PemDecodeReport, PerfHistoryPoint, PerformanceAuditReport, PortScanReport,
-    ProviderCredentialSummary, ProviderZoneReport, QueryRequest, RedirectReport, RobotsFetchResult,
+    AuditSnapshotInput, AuditSnapshotRecord, AuthoritativeAuditReport, BulkDomainResult, BulkIpScanReport, ChangeLedgerEntry,
+    ChangeLedgerInput, CtHistoryReport, DmarcArchiveInput, DmarcArchiveRecord, DnsOnlyResult,
+    DnsQueryReport, DnsTraceReport, DomainNoteInput, DomainNoteRecord, EmailDeliverabilityAudit,
+    GeoDnsReport, HttpWorkbenchReport, HttpWorkbenchRequest, IpDeepScanReport, LinkCrawlReport,
+    LocalHostsSplitDnsReport, MonitorProbeRequest, MonitorProbeResult, PemDecodeReport,
+    PerfHistoryPoint, PerformanceAuditReport, PortScanReport, ProviderCredentialSummary,
+    ProviderZoneReport, PublicIpInfo, QueryRequest, RedirectReport, RobotsFetchResult,
     SecurityReport, SeoAuditReport, SiteComplianceReport, SmtpDeliverabilityReport,
-    StandaloneDnsblReport, TldAvailabilityReport, TlsReport, TracerouteReport, TyposquatReport,
-    UptimeHistoryReport, WebhookDispatchResult, WebhookEndpoint, WebhookEndpointInput,
-    WellKnownPolicyReport,
+    StagingComparisonReport, StandaloneDnsblReport, TldAvailabilityReport, TlsDeepAuditReport,
+    TlsReport, TracerouteReport, TyposquatReport, UptimeHistoryReport, WebhookDispatchResult,
+    WebhookEndpoint, WebhookEndpointInput, WellKnownPolicyReport,
 };
 
 #[tauri::command]
@@ -176,6 +178,11 @@ pub async fn fetch_robots_txt(domain: String) -> Result<RobotsFetchResult, Strin
 #[tauri::command]
 pub async fn decode_pem(pem_text: String) -> Result<PemDecodeReport, String> {
     Ok(dns::pem::decode_pem_blocks(&pem_text))
+}
+
+#[tauri::command]
+pub async fn get_public_ip() -> Result<PublicIpInfo, String> {
+    Ok(dns::ip_scan::fetch_public_ip().await)
 }
 
 #[tauri::command]
@@ -752,4 +759,113 @@ pub async fn provider_delete_credential(
     provider: String,
 ) -> Result<(), String> {
     state.db.delete_provider_credential(&provider)
+}
+
+#[tauri::command]
+pub async fn probe_host_override(
+    domain: String,
+    staging_ip: String,
+    path: Option<String>,
+    scheme: Option<String>,
+    compare_live: bool,
+) -> Result<StagingComparisonReport, String> {
+    dns::admin_ops::probe_host_override(
+        &domain,
+        &staging_ip,
+        path.as_deref(),
+        scheme.as_deref(),
+        compare_live,
+    )
+    .await
+}
+
+#[tauri::command]
+pub async fn check_local_hosts_split_dns(
+    domain: String,
+) -> Result<LocalHostsSplitDnsReport, String> {
+    dns::admin_ops::check_local_hosts_split_dns(&domain).await
+}
+
+#[tauri::command]
+pub async fn run_http_workbench(
+    request: HttpWorkbenchRequest,
+) -> Result<HttpWorkbenchReport, String> {
+    dns::admin_ops::run_http_workbench(request).await
+}
+
+#[tauri::command]
+pub async fn run_authoritative_audit(domain: String) -> Result<AuthoritativeAuditReport, String> {
+    dns::admin_ops::run_authoritative_audit(&domain).await
+}
+
+#[tauri::command]
+pub async fn run_tls_deep_audit(
+    host: String,
+    port: Option<u16>,
+) -> Result<TlsDeepAuditReport, String> {
+    dns::admin_ops::run_tls_deep_audit(&host, port).await
+}
+
+#[tauri::command]
+pub async fn bulk_scan_ips(inputs: Vec<String>) -> Result<BulkIpScanReport, String> {
+    dns::admin_ops::bulk_scan_ips(inputs).await
+}
+
+#[tauri::command]
+pub async fn ledger_record_events(
+    state: State<'_, AnalyticsState>,
+    events: Vec<ChangeLedgerInput>,
+) -> Result<usize, String> {
+    state.db.record_change_ledger_events(&events)
+}
+
+#[tauri::command]
+pub async fn ledger_list_events(
+    state: State<'_, AnalyticsState>,
+    domain: Option<String>,
+    event_type: Option<String>,
+    limit: Option<usize>,
+) -> Result<Vec<ChangeLedgerEntry>, String> {
+    state
+        .db
+        .list_change_ledger(domain.as_deref(), event_type.as_deref(), limit.unwrap_or(200))
+}
+
+#[tauri::command]
+pub async fn ledger_clear_events(
+    state: State<'_, AnalyticsState>,
+    domain: Option<String>,
+) -> Result<usize, String> {
+    state.db.clear_change_ledger(domain.as_deref())
+}
+
+#[tauri::command]
+pub async fn domain_notes_get(
+    state: State<'_, AnalyticsState>,
+    domain: String,
+) -> Result<Option<DomainNoteRecord>, String> {
+    state.db.get_domain_note(&domain)
+}
+
+#[tauri::command]
+pub async fn domain_notes_list(
+    state: State<'_, AnalyticsState>,
+) -> Result<Vec<DomainNoteRecord>, String> {
+    state.db.list_domain_notes()
+}
+
+#[tauri::command]
+pub async fn domain_notes_save(
+    state: State<'_, AnalyticsState>,
+    note: DomainNoteInput,
+) -> Result<DomainNoteRecord, String> {
+    state.db.save_domain_note(&note)
+}
+
+#[tauri::command]
+pub async fn domain_notes_delete(
+    state: State<'_, AnalyticsState>,
+    domain: String,
+) -> Result<(), String> {
+    state.db.delete_domain_note(&domain)
 }

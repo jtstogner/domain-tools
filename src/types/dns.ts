@@ -1503,3 +1503,290 @@ export interface ProviderCredentialSummary {
   extra_id: string | null;
   updated_at: string;
 }
+
+export interface PublicIpInfo {
+  ipv4: string | null;
+  ipv6: string | null;
+  primary_ip: string | null;
+  city: string | null;
+  region: string | null;
+  country: string | null;
+  country_code: string | null;
+  isp: string | null;
+  org: string | null;
+  asn: number | null;
+  timezone: string | null;
+  source: string | null;
+  fetched_at: string;
+  error: string | null;
+}
+
+export interface StagingProbeEndpoint {
+  label: string;
+  target_ip: string | null;
+  url: string;
+  final_url: string;
+  http_status: number | null;
+  http_version: string | null;
+  ttfb_ms: number;
+  redirect_hops: string[];
+  content_type: string | null;
+  body_bytes: number;
+  body_sha256: string | null;
+  headers: HttpHeaderItem[];
+  tls_valid: boolean | null;
+  tls_hostname_match: boolean | null;
+  tls_issuer: string | null;
+  tls_subject: string | null;
+  tls_days_remaining: number | null;
+  tls_error: string | null;
+  error: string | null;
+}
+
+export interface StagingHeaderDiff {
+  name: string;
+  live_value: string | null;
+  staging_value: string | null;
+}
+
+export interface StagingComparisonReport {
+  domain: string;
+  path: string;
+  scheme: string;
+  staging_ip: string;
+  checked_at: string;
+  staging: StagingProbeEndpoint;
+  live: StagingProbeEndpoint | null;
+  status_matches: boolean | null;
+  body_hash_matches: boolean | null;
+  header_diffs: StagingHeaderDiff[];
+  warnings: string[];
+}
+
+export interface LocalHostsEntry {
+  line_number: number;
+  ip: string;
+  hostnames: string[];
+  commented: boolean;
+  raw_line: string;
+}
+
+export interface LocalHostsSplitDnsReport {
+  domain: string;
+  hosts_file_path: string;
+  hosts_file_readable: boolean;
+  hosts_file_error: string | null;
+  matching_entries: LocalHostsEntry[];
+  system_a: string[];
+  system_aaaa: string[];
+  cloudflare_a: string[];
+  cloudflare_aaaa: string[];
+  google_a: string[];
+  google_aaaa: string[];
+  status: string;
+  summary: string;
+  os_platform: string;
+  flush_command: string;
+  checked_at: string;
+}
+
+export interface HttpWorkbenchRequest {
+  url: string;
+  method: string;
+  origin: string | null;
+  request_method: string | null;
+  user_agent: string | null;
+  custom_headers: [string, string][];
+  resolve_ip: string | null;
+  follow_redirects: boolean;
+}
+
+export interface CorsSummary {
+  allow_origin: string | null;
+  allow_methods: string | null;
+  allow_headers: string | null;
+  allow_credentials: string | null;
+  max_age: string | null;
+  expose_headers: string | null;
+  origin_permitted: boolean | null;
+}
+
+export interface CacheSummary {
+  cache_control: string | null;
+  cf_cache_status: string | null;
+  x_cache: string | null;
+  x_vercel_cache: string | null;
+  age: string | null;
+  etag: string | null;
+  vary: string | null;
+  via: string | null;
+  expires: string | null;
+  verdict: string;
+}
+
+export interface HttpWorkbenchReport {
+  url: string;
+  final_url: string;
+  method: string;
+  resolved_ip_override: string | null;
+  http_status: number | null;
+  http_version: string | null;
+  alt_svc_http3: boolean;
+  content_encoding: string | null;
+  content_type: string | null;
+  ttfb_ms: number;
+  body_bytes: number;
+  body_sha256: string | null;
+  redirect_hops: string[];
+  cors: CorsSummary;
+  cache: CacheSummary;
+  headers: HttpHeaderItem[];
+  fetched_at: string;
+  error: string | null;
+}
+
+export interface AuthoritativeServerAudit {
+  nameserver: string;
+  ip: string;
+  ip_version: string;
+  subnet_24: string | null;
+  reachable_udp: boolean;
+  reachable_tcp: boolean;
+  authoritative_aa: boolean;
+  rcode: string;
+  soa_serial: number | null;
+  ns_records_returned: string[];
+  latency_ms: number;
+  axfr_status: string;
+  axfr_record_count: number;
+  axfr_sample: string[];
+  error: string | null;
+}
+
+export interface AuthoritativeAuditIssue {
+  severity: string;
+  code: string;
+  title: string;
+  detail: string;
+}
+
+export interface AuthoritativeAuditReport {
+  domain: string;
+  checked_at: string;
+  nameservers: AuthoritativeServerAudit[];
+  soa_consistent: boolean;
+  serial_min: number | null;
+  serial_max: number | null;
+  axfr_vulnerable_count: number;
+  lame_count: number;
+  tcp_failure_count: number;
+  unique_subnets: number;
+  grade: string;
+  issues: AuthoritativeAuditIssue[];
+  error: string | null;
+}
+
+export interface TlsProtocolProbe {
+  version: string;
+  supported: boolean;
+  deprecated: boolean;
+  negotiated_cipher: string | null;
+  detail: string;
+  latency_ms: number;
+}
+
+export interface TlsRevocationEndpoint {
+  kind: string;
+  url: string;
+  reachable: boolean;
+  http_status: number | null;
+  latency_ms: number;
+  error: string | null;
+}
+
+export interface TlsDeepAuditFinding {
+  severity: string;
+  title: string;
+  detail: string;
+}
+
+export interface TlsDeepAuditReport {
+  host: string;
+  port: number;
+  resolved_ip: string | null;
+  checked_at: string;
+  protocols: TlsProtocolProbe[];
+  ocsp_stapling_supported: boolean | null;
+  ocsp_stapling_detail: string;
+  revocation_endpoints: TlsRevocationEndpoint[];
+  leaf_key_algorithm: string | null;
+  leaf_key_bits: number | null;
+  leaf_signature_algorithm: string | null;
+  chain_min_days_remaining: number | null;
+  grade: string;
+  findings: TlsDeepAuditFinding[];
+  error: string | null;
+}
+
+export interface BulkIpScanItem {
+  ip: string;
+  ip_version: string;
+  scope: string;
+  is_public: boolean;
+  ptr: string | null;
+  asn: number | null;
+  as_org: string | null;
+  country_code: string | null;
+  dnsbl_listed: string[];
+  open_ports: number[];
+  risky_ports: number[];
+  status: string;
+  latency_ms: number;
+}
+
+export interface BulkIpScanReport {
+  checked_at: string;
+  total_requested: number;
+  truncated: boolean;
+  items: BulkIpScanItem[];
+  elapsed_ms: number;
+}
+
+export interface ChangeLedgerInput {
+  domain: string;
+  event_type: string;
+  field: string;
+  severity: string;
+  message: string;
+  source: string;
+  muted: boolean;
+  detected_at?: string | null;
+}
+
+export interface ChangeLedgerEntry {
+  id: number;
+  domain: string;
+  event_type: string;
+  field: string;
+  severity: string;
+  message: string;
+  source: string;
+  muted: boolean;
+  detected_at: string;
+}
+
+export interface DomainNoteInput {
+  domain: string;
+  owner: string;
+  technical_contact: string;
+  registrar_account: string;
+  hosting_provider: string;
+  panel_url: string;
+  auto_renew: boolean;
+  tags: string[];
+  notes: string;
+}
+
+export interface DomainNoteRecord extends DomainNoteInput {
+  updated_at: string;
+}

@@ -28,6 +28,7 @@ import {
 } from "lucide-react";
 import { type FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 import {
+  bulkScanIps,
   copyToClipboard,
   deepScanIp,
   runTraceroute,
@@ -45,7 +46,9 @@ import {
 } from "../lib/domainCache";
 import { formatIpScanAsMarkdown } from "../lib/export";
 import type {
+  BulkIpScanReport,
   IpDeepScanReport,
+  PublicIpInfo,
   QueryProgressEvent,
   TracerouteReport,
 } from "../types/dns";
@@ -59,6 +62,9 @@ export interface IpDeepScanPanelProps {
   initialIp?: string;
   autoRunNonce?: number;
   cacheTtl: CacheTtlOption;
+  publicIp?: PublicIpInfo | null;
+  publicIpLoading?: boolean;
+  onRefreshPublicIp?: () => void;
   onInspectDomain: (domain: string) => void;
   onNotify: (msg: string) => void;
 }
@@ -138,9 +144,21 @@ export function IpDeepScanPanel({
   initialIp,
   autoRunNonce,
   cacheTtl,
+  publicIp,
+  publicIpLoading,
+  onRefreshPublicIp,
   onInspectDomain,
   onNotify,
 }: IpDeepScanPanelProps) {
+  const [scanMode, setScanMode] = useState<"single" | "bulk">("single");
+  const [bulkInput, setBulkInput] = useState("1.1.1.1\n8.8.8.8\n9.9.9.9");
+  const [bulkLoading, setBulkLoading] = useState(false);
+  const [bulkReport, setBulkReport] = useState<BulkIpScanReport | null>(null);
+  const [bulkError, setBulkError] = useState<string | null>(null);
+  const [bulkFilter, setBulkFilter] = useState<
+    "all" | "elevated_risk" | "caution" | "clean"
+  >("all");
+
   const [target, setTarget] = useState(initialIp || "1.1.1.1");
   const [extraPortsInput, setExtraPortsInput] = useState("");
   const [loading, setLoading] = useState(false);
@@ -372,8 +390,245 @@ export function IpDeepScanPanel({
       "Unknown"
     : "";
 
+  const handleRunBulkScan = async (e: FormEvent) => {
+    e.preventDefault();
+    const lines = bulkInput
+      .split(/\n/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (lines.length === 0) return;
+    setBulkLoading(true);
+    setBulkError(null);
+    try {
+      const res = await bulkScanIps(lines);
+      setBulkReport(res);
+    } catch (err) {
+      setBulkError(String(err));
+    } finally {
+      setBulkLoading(false);
+    }
+  };
+
+  const handleExportBulkCsv = async () => {
+    if (!bulkReport) return;
+    const rows = [
+      ["IP", "Scope", "PTR", "ASN", "Org", "Country", "DNSBL", "Open Ports", "Risky Ports", "Status"].join(","),
+      ...bulkReport.items.map((item) =>
+        [
+          item.ip,
+          `"${item.scope}"`,
+          `"${item.ptr ?? ""}"`,
+          item.asn ?? "",
+          `"${(item.as_org ?? "").replace(/"/g, '""')}"`,
+          item.country_code ?? "",
+          `"${item.dnsbl_listed.join("; ")}"`,
+          `"${item.open_ports.join(" ")}"`,
+          `"${item.risky_ports.join(" ")}"`,
+          item.status,
+        ].join(","),
+      ),
+    ];
+    const saved = await saveExport("bulk-ip-triage.csv", "csv", rows.join("\n"));
+    if (saved) onNotify("Saved bulk-ip-triage.csv");
+  };
+
+  const filteredBulkItems = useMemo(() => {
+    if (!bulkReport) return [];
+    if (bulkFilter === "all") return bulkReport.items;
+    return bulkReport.items.filter((i) => i.status === bulkFilter);
+  }, [bulkFilter, bulkReport]);
+
   return (
     <div className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="inline-flex items-center rounded-lg border border-line bg-surface-alt p-0.5">
+          <button
+            type="button"
+            onClick={() => setScanMode("single")}
+            className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition ${
+              scanMode === "single"
+                ? "bg-surface text-ink shadow-sm ring-1 ring-line"
+                : "text-ink-muted hover:text-ink"
+            }`}
+          >
+            <Radar className="h-3.5 w-3.5 text-sky-600 dark:text-sky-400" />
+            Single IP Deep Scan
+          </button>
+          <button
+            type="button"
+            onClick={() => setScanMode("bulk")}
+            className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition ${
+              scanMode === "bulk"
+                ? "bg-surface text-ink shadow-sm ring-1 ring-line"
+                : "text-ink-muted hover:text-ink"
+            }`}
+          >
+            <Network className="h-3.5 w-3.5 text-violet-600 dark:text-violet-400" />
+            Bulk IP / CIDR Triage
+          </button>
+        </div>
+      </div>
+
+      {scanMode === "bulk" && (
+        <div className="space-y-4">
+          <form
+            onSubmit={handleRunBulkScan}
+            className="space-y-3 rounded-xl border border-line bg-surface p-4 shadow-sm"
+          >
+            <div>
+              <h3 className="text-xs font-semibold text-ink">
+                Batch IPv4 / IPv6 &amp; CIDR Block Triage (up to 64 IPs)
+              </h3>
+              <p className="text-[11px] text-ink-muted">
+                Paste IPs or IPv4 CIDRs (<span className="font-mono">/24</span>–<span className="font-mono">/32</span>) to check PTR, ASN, Spamhaus/SpamCop/Barracuda DNSBLs, and common exposed ports.
+              </p>
+            </div>
+            <textarea
+              rows={4}
+              value={bulkInput}
+              onChange={(e) => setBulkInput(e.target.value)}
+              placeholder={"1.1.1.1\n8.8.8.0/29\n2606:4700:4700::1111"}
+              className="w-full rounded-lg border border-line-strong bg-canvas p-3 font-mono text-xs text-ink focus:border-sky-500 focus:outline-none"
+            />
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-[11px] text-ink-muted">
+                Probes ports 22, 80, 443, 3306, 3389, 5432, 6379, 8080 concurrently.
+              </span>
+              <button
+                type="submit"
+                disabled={bulkLoading}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-sky-600 px-4 py-2 text-xs font-semibold text-white hover:bg-sky-500 disabled:opacity-50"
+              >
+                {bulkLoading ? (
+                  <RefreshCw className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Play className="h-3.5 w-3.5" />
+                )}
+                {bulkLoading ? "Scanning Batch..." : "Run Bulk IP Triage"}
+              </button>
+            </div>
+          </form>
+
+          {bulkError && (
+            <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-4 text-xs text-rose-800 dark:text-rose-200">
+              {bulkError}
+            </div>
+          )}
+
+          {bulkReport && (
+            <div className="space-y-3 rounded-xl border border-line bg-surface p-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-2 text-xs">
+                  <span className="font-semibold text-ink">
+                    Scanned {bulkReport.items.length} IP(s) in {bulkReport.elapsed_ms}ms
+                  </span>
+                  {bulkReport.truncated && (
+                    <span className="rounded bg-amber-500/15 px-2 py-0.5 text-[11px] text-amber-700 dark:text-amber-300">
+                      Truncated to 64 of {bulkReport.total_requested} requested
+                    </span>
+                  )}
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  {(["all", "elevated_risk", "caution", "clean"] as const).map((f) => (
+                    <button
+                      key={f}
+                      type="button"
+                      onClick={() => setBulkFilter(f)}
+                      className={`rounded-md border px-2 py-1 text-[11px] font-medium ${
+                        bulkFilter === f
+                          ? "border-sky-500/40 bg-sky-500/15 text-sky-700 dark:text-sky-300"
+                          : "border-line bg-surface-alt text-ink-muted hover:text-ink"
+                      }`}
+                    >
+                      {f === "all" ? "All" : f === "elevated_risk" ? "Risk" : f}
+                    </button>
+                  ))}
+                  <button
+                    type="button"
+                    onClick={() => void handleExportBulkCsv()}
+                    className="inline-flex items-center gap-1 rounded-md border border-line bg-surface-alt px-2.5 py-1 text-[11px] text-ink-secondary hover:text-ink"
+                  >
+                    <Download className="h-3 w-3" />
+                    CSV
+                  </button>
+                </div>
+              </div>
+
+              <div className="overflow-x-auto rounded-lg border border-line">
+                <table className="w-full text-left text-xs">
+                  <thead className="border-b border-line bg-surface-alt text-[11px] uppercase text-ink-muted">
+                    <tr>
+                      <th className="px-3 py-2">IP</th>
+                      <th className="px-3 py-2">PTR</th>
+                      <th className="px-3 py-2">ASN / Org</th>
+                      <th className="px-3 py-2">DNSBL</th>
+                      <th className="px-3 py-2">Open Ports</th>
+                      <th className="px-3 py-2">Status</th>
+                      <th className="px-3 py-2 text-right">Action</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-line">
+                    {filteredBulkItems.map((item) => (
+                      <tr key={item.ip} className="hover:bg-surface-alt/50">
+                        <td className="px-3 py-2 font-mono font-semibold text-ink">
+                          {item.ip}
+                        </td>
+                        <td className="max-w-[180px] truncate px-3 py-2 font-mono text-[11px] text-ink-secondary">
+                          {item.ptr ?? "—"}
+                        </td>
+                        <td className="px-3 py-2 text-[11px] text-ink-secondary">
+                          {item.asn ? `AS${item.asn}` : ""} {item.as_org ?? item.scope}
+                        </td>
+                        <td className="px-3 py-2 text-[11px]">
+                          {item.dnsbl_listed.length > 0 ? (
+                            <span className="text-rose-600 dark:text-rose-400">
+                              {item.dnsbl_listed.join(", ")}
+                            </span>
+                          ) : (
+                            <span className="text-emerald-600 dark:text-emerald-400">Clean</span>
+                          )}
+                        </td>
+                        <td className="px-3 py-2 font-mono text-[11px] text-ink">
+                          {item.open_ports.length > 0 ? item.open_ports.join(", ") : "—"}
+                        </td>
+                        <td className="px-3 py-2">
+                          <span
+                            className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
+                              item.status === "elevated_risk"
+                                ? "bg-rose-500/15 text-rose-700 dark:text-rose-300"
+                                : item.status === "caution"
+                                  ? "bg-amber-500/15 text-amber-700 dark:text-amber-300"
+                                  : "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+                            }`}
+                          >
+                            {item.status}
+                          </span>
+                        </td>
+                        <td className="px-3 py-2 text-right">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setScanMode("single");
+                              setTarget(item.ip);
+                              void runScan(item.ip);
+                            }}
+                            className="rounded border border-line bg-surface-alt px-2 py-0.5 text-[11px] font-medium text-sky-700 hover:border-sky-500/40 dark:text-sky-300"
+                          >
+                            Deep Scan
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {scanMode === "single" && (
+        <>
       {/* Search Bar */}
       <form
         onSubmit={handleSubmit}
@@ -442,6 +697,58 @@ export function IpDeepScanPanel({
         </div>
 
         <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-line pt-2.5 text-[11px] text-ink-muted">
+          {publicIp?.ipv4 && (
+            <button
+              type="button"
+              onClick={() => {
+                setTarget(publicIp.ipv4!);
+                void runScan(publicIp.ipv4!);
+              }}
+              className="inline-flex items-center gap-1 rounded border border-sky-500/40 bg-sky-500/10 px-2 py-0.5 font-mono font-medium text-sky-700 hover:border-sky-500/60 dark:text-sky-300"
+            >
+              My IP: {publicIp.ipv4}
+            </button>
+          )}
+          {publicIp?.ipv6 && (
+            <button
+              type="button"
+              onClick={() => {
+                setTarget(publicIp.ipv6!);
+                void runScan(publicIp.ipv6!);
+              }}
+              className="inline-flex max-w-full items-center gap-1 break-all rounded border border-sky-500/40 bg-sky-500/10 px-2 py-0.5 text-left font-mono font-medium text-sky-700 hover:border-sky-500/60 dark:text-sky-300"
+            >
+              My IPv6: {publicIp.ipv6}
+            </button>
+          )}
+          {publicIp?.primary_ip && (
+            <button
+              type="button"
+              onClick={() => void copyText(publicIp.primary_ip!, "public IP")}
+              title={`Copy public IP (${publicIp.primary_ip})`}
+              className="inline-flex items-center gap-1 rounded border border-line bg-canvas px-1.5 py-0.5 text-ink-secondary hover:border-sky-500/40 hover:text-ink"
+            >
+              <Copy className="h-3 w-3" />
+              Copy
+            </button>
+          )}
+          {onRefreshPublicIp && (
+            <button
+              type="button"
+              onClick={onRefreshPublicIp}
+              disabled={publicIpLoading}
+              title="Detect / refresh my public IP"
+              className="inline-flex items-center gap-1 rounded border border-line bg-canvas px-2 py-0.5 text-ink-secondary hover:border-sky-500/40 hover:text-ink disabled:opacity-50"
+            >
+              <RefreshCw
+                className={`h-3 w-3 ${publicIpLoading ? "animate-spin" : ""}`}
+              />
+              {publicIp?.primary_ip ? "Refresh IP" : "Detect My IP"}
+            </button>
+          )}
+          {(publicIp?.primary_ip || onRefreshPublicIp) && (
+            <span className="text-line-strong">|</span>
+          )}
           <span>Examples:</span>
           {EXAMPLE_IPS.map((ex) => (
             <button
@@ -1940,6 +2247,8 @@ export function IpDeepScanPanel({
             </div>
           )}
         </div>
+      )}
+        </>
       )}
     </div>
   );

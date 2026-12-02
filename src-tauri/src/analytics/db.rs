@@ -15,8 +15,8 @@ use super::models::{
     AnalyticsVisitorProfile, AnalyticsVisitorStep, GscReport,
 };
 use crate::models::{
-    MonitorProbeResult, UptimeHistoryReport, UptimeIncident, UptimeSampleRecord, WebhookEndpoint,
-    WebhookEndpointInput,
+    ChangeLedgerEntry, ChangeLedgerInput, DomainNoteInput, DomainNoteRecord, MonitorProbeResult,
+    UptimeHistoryReport, UptimeIncident, UptimeSampleRecord, WebhookEndpoint, WebhookEndpointInput,
 };
 
 pub struct AnalyticsDb {
@@ -304,6 +304,33 @@ impl AnalyticsDb {
                 updated_at TEXT NOT NULL
             );
 
+            CREATE TABLE IF NOT EXISTS change_ledger (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                domain TEXT NOT NULL,
+                event_type TEXT NOT NULL,
+                field TEXT NOT NULL,
+                severity TEXT NOT NULL,
+                message TEXT NOT NULL,
+                source TEXT NOT NULL,
+                muted INTEGER NOT NULL DEFAULT 0,
+                detected_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS domain_notes (
+                domain TEXT PRIMARY KEY,
+                owner TEXT NOT NULL DEFAULT '',
+                technical_contact TEXT NOT NULL DEFAULT '',
+                registrar_account TEXT NOT NULL DEFAULT '',
+                hosting_provider TEXT NOT NULL DEFAULT '',
+                panel_url TEXT NOT NULL DEFAULT '',
+                auto_renew INTEGER NOT NULL DEFAULT 1,
+                tags_json TEXT NOT NULL DEFAULT '[]',
+                notes TEXT NOT NULL DEFAULT '',
+                updated_at TEXT NOT NULL
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_change_ledger_domain_date
+                ON change_ledger (domain, detected_at DESC, id DESC);
             CREATE INDEX IF NOT EXISTS idx_profiles_prop_date
                 ON visitor_profiles (property_id, activity_date);
             CREATE INDEX IF NOT EXISTS idx_profiles_domain_date
@@ -2240,12 +2267,74 @@ impl AnalyticsDb {
             }
         }
 
+        let mut domain_notes = Vec::new();
+        {
+            let mut stmt = conn
+                .prepare(
+                    "SELECT domain, owner, technical_contact, registrar_account, hosting_provider,
+                            panel_url, auto_renew, tags_json, notes, updated_at
+                     FROM domain_notes ORDER BY domain ASC",
+                )
+                .map_err(|e| format!("Failed reading domain_notes for backup: {e}"))?;
+            let rows = stmt
+                .query_map([], |row| {
+                    let tags_str: String = row.get(7)?;
+                    let tags: serde_json::Value =
+                        serde_json::from_str(&tags_str).unwrap_or_else(|_| serde_json::json!([]));
+                    Ok(serde_json::json!({
+                        "domain": row.get::<_, String>(0)?,
+                        "owner": row.get::<_, String>(1)?,
+                        "technical_contact": row.get::<_, String>(2)?,
+                        "registrar_account": row.get::<_, String>(3)?,
+                        "hosting_provider": row.get::<_, String>(4)?,
+                        "panel_url": row.get::<_, String>(5)?,
+                        "auto_renew": row.get::<_, i64>(6)? != 0,
+                        "tags": tags,
+                        "notes": row.get::<_, String>(8)?,
+                        "updated_at": row.get::<_, String>(9)?,
+                    }))
+                })
+                .map_err(|e| format!("Failed mapping domain_notes backup: {e}"))?;
+            for r in rows {
+                domain_notes.push(r.map_err(|e| format!("Row error: {e}"))?);
+            }
+        }
+
+        let mut change_ledger = Vec::new();
+        {
+            let mut stmt = conn
+                .prepare(
+                    "SELECT domain, event_type, field, severity, message, source, muted, detected_at
+                     FROM change_ledger ORDER BY id DESC LIMIT 500",
+                )
+                .map_err(|e| format!("Failed reading change_ledger for backup: {e}"))?;
+            let rows = stmt
+                .query_map([], |row| {
+                    Ok(serde_json::json!({
+                        "domain": row.get::<_, String>(0)?,
+                        "event_type": row.get::<_, String>(1)?,
+                        "field": row.get::<_, String>(2)?,
+                        "severity": row.get::<_, String>(3)?,
+                        "message": row.get::<_, String>(4)?,
+                        "source": row.get::<_, String>(5)?,
+                        "muted": row.get::<_, i64>(6)? != 0,
+                        "detected_at": row.get::<_, String>(7)?,
+                    }))
+                })
+                .map_err(|e| format!("Failed mapping change_ledger backup: {e}"))?;
+            for r in rows {
+                change_ledger.push(r.map_err(|e| format!("Row error: {e}"))?);
+            }
+        }
+
         Ok(serde_json::json!({
             "ga_domains": ga_domains,
             "webhooks": webhooks,
             "audit_snapshots": snapshots,
             "dmarc_reports": dmarc_reports,
             "provider_credentials": provider_credentials,
+            "domain_notes": domain_notes,
+            "change_ledger": change_ledger,
         }))
     }
 
@@ -2368,7 +2457,325 @@ impl AnalyticsDb {
             }
         }
 
+        if let Some(arr) = data.get("domain_notes").and_then(|v| v.as_array()) {
+            for item in arr {
+                let Some(dom) = item.get("domain").and_then(|v| v.as_str()) else { continue };
+                let clean = dom.trim().to_ascii_lowercase();
+                if clean.is_empty() {
+                    continue;
+                }
+                let tags_json = serde_json::to_string(
+                    item.get("tags").unwrap_or(&serde_json::json!([])),
+                )
+                .unwrap_or_else(|_| "[]".to_string());
+                conn.execute(
+                    "INSERT INTO domain_notes (domain, owner, technical_contact, registrar_account, hosting_provider, panel_url, auto_renew, tags_json, notes, updated_at)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+                     ON CONFLICT(domain) DO UPDATE SET
+                       owner = excluded.owner,
+                       technical_contact = excluded.technical_contact,
+                       registrar_account = excluded.registrar_account,
+                       hosting_provider = excluded.hosting_provider,
+                       panel_url = excluded.panel_url,
+                       auto_renew = excluded.auto_renew,
+                       tags_json = excluded.tags_json,
+                       notes = excluded.notes,
+                       updated_at = excluded.updated_at",
+                    params![
+                        clean,
+                        item.get("owner").and_then(|v| v.as_str()).unwrap_or(""),
+                        item.get("technical_contact").and_then(|v| v.as_str()).unwrap_or(""),
+                        item.get("registrar_account").and_then(|v| v.as_str()).unwrap_or(""),
+                        item.get("hosting_provider").and_then(|v| v.as_str()).unwrap_or(""),
+                        item.get("panel_url").and_then(|v| v.as_str()).unwrap_or(""),
+                        if item.get("auto_renew").and_then(|v| v.as_bool()).unwrap_or(true) { 1i64 } else { 0i64 },
+                        tags_json,
+                        item.get("notes").and_then(|v| v.as_str()).unwrap_or(""),
+                        item.get("updated_at").and_then(|v| v.as_str()).unwrap_or(&now),
+                    ],
+                )
+                .map_err(|e| format!("Failed restoring domain note '{clean}': {e}"))?;
+                count += 1;
+            }
+        }
+
+        if let Some(arr) = data.get("change_ledger").and_then(|v| v.as_array()) {
+            for item in arr.iter().rev() {
+                let Some(dom) = item.get("domain").and_then(|v| v.as_str()) else { continue };
+                let Some(field) = item.get("field").and_then(|v| v.as_str()) else { continue };
+                let Some(message) = item.get("message").and_then(|v| v.as_str()) else { continue };
+                let det = item.get("detected_at").and_then(|v| v.as_str()).unwrap_or(&now);
+                let exists: i64 = conn
+                    .query_row(
+                        "SELECT COUNT(*) FROM change_ledger WHERE domain = ?1 AND field = ?2 AND message = ?3 AND detected_at = ?4",
+                        params![dom, field, message, det],
+                        |r| r.get(0),
+                    )
+                    .unwrap_or(0);
+                if exists == 0 {
+                    conn.execute(
+                        "INSERT INTO change_ledger (domain, event_type, field, severity, message, source, muted, detected_at)
+                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                        params![
+                            dom.trim().to_ascii_lowercase(),
+                            item.get("event_type").and_then(|v| v.as_str()).unwrap_or("general"),
+                            field,
+                            item.get("severity").and_then(|v| v.as_str()).unwrap_or("info"),
+                            message,
+                            item.get("source").and_then(|v| v.as_str()).unwrap_or("auto"),
+                            if item.get("muted").and_then(|v| v.as_bool()).unwrap_or(false) { 1i64 } else { 0i64 },
+                            det,
+                        ],
+                    )
+                    .map_err(|e| format!("Failed restoring change_ledger row: {e}"))?;
+                    count += 1;
+                }
+            }
+        }
+
         Ok(count)
+    }
+
+    pub fn record_change_ledger_events(
+        &self,
+        events: &[ChangeLedgerInput],
+    ) -> Result<usize, String> {
+        if events.is_empty() {
+            return Ok(0);
+        }
+        let now = Utc::now().to_rfc3339();
+        let conn = self.lock_conn()?;
+        let mut inserted = 0usize;
+
+        for ev in events {
+            let clean = ev.domain.trim().to_ascii_lowercase();
+            if clean.is_empty() || ev.message.trim().is_empty() {
+                continue;
+            }
+            let detected_at = ev
+                .detected_at
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or(&now);
+
+            conn.execute(
+                "INSERT INTO change_ledger (domain, event_type, field, severity, message, source, muted, detected_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                params![
+                    clean,
+                    ev.event_type.trim(),
+                    ev.field.trim(),
+                    ev.severity.trim(),
+                    ev.message.trim(),
+                    ev.source.trim(),
+                    if ev.muted { 1i64 } else { 0i64 },
+                    detected_at,
+                ],
+            )
+            .map_err(|e| format!("Failed recording change ledger event: {e}"))?;
+            inserted += 1;
+        }
+
+        // Trim ledger to newest 2500 entries so DB stays bounded
+        let _ = conn.execute(
+            "DELETE FROM change_ledger WHERE id NOT IN (SELECT id FROM change_ledger ORDER BY id DESC LIMIT 2500)",
+            [],
+        );
+
+        Ok(inserted)
+    }
+
+    pub fn list_change_ledger(
+        &self,
+        domain: Option<&str>,
+        event_type: Option<&str>,
+        limit: usize,
+    ) -> Result<Vec<ChangeLedgerEntry>, String> {
+        let conn = self.lock_conn()?;
+        let cap = limit.clamp(1, 500) as i64;
+        let dom_filter = domain
+            .map(|s| s.trim().to_ascii_lowercase())
+            .filter(|s| !s.is_empty());
+        let type_filter = event_type
+            .map(|s| s.trim().to_ascii_lowercase())
+            .filter(|s| !s.is_empty() && s != "all");
+
+        let mut stmt = conn
+            .prepare(
+                "SELECT id, domain, event_type, field, severity, message, source, muted, detected_at
+                 FROM change_ledger
+                 WHERE (?1 IS NULL OR domain = ?1)
+                   AND (?2 IS NULL OR lower(event_type) = ?2)
+                 ORDER BY id DESC
+                 LIMIT ?3",
+            )
+            .map_err(|e| format!("Failed querying change_ledger: {e}"))?;
+
+        let rows = stmt
+            .query_map(params![dom_filter, type_filter, cap], |row| {
+                Ok(ChangeLedgerEntry {
+                    id: row.get(0)?,
+                    domain: row.get(1)?,
+                    event_type: row.get(2)?,
+                    field: row.get(3)?,
+                    severity: row.get(4)?,
+                    message: row.get(5)?,
+                    source: row.get(6)?,
+                    muted: row.get::<_, i64>(7)? != 0,
+                    detected_at: row.get(8)?,
+                })
+            })
+            .map_err(|e| format!("Failed mapping change_ledger rows: {e}"))?;
+
+        let mut out = Vec::new();
+        for r in rows {
+            out.push(r.map_err(|e| format!("Row read error: {e}"))?);
+        }
+        Ok(out)
+    }
+
+    pub fn clear_change_ledger(&self, domain: Option<&str>) -> Result<usize, String> {
+        let conn = self.lock_conn()?;
+        let affected = match domain.map(|s| s.trim().to_ascii_lowercase()).filter(|s| !s.is_empty()) {
+            Some(dom) => conn
+                .execute("DELETE FROM change_ledger WHERE domain = ?1", params![dom])
+                .map_err(|e| format!("Failed clearing change_ledger for '{dom}': {e}"))?,
+            None => conn
+                .execute("DELETE FROM change_ledger", [])
+                .map_err(|e| format!("Failed clearing change_ledger: {e}"))?,
+        };
+        Ok(affected)
+    }
+
+    pub fn get_domain_note(&self, domain: &str) -> Result<Option<DomainNoteRecord>, String> {
+        let clean = domain.trim().to_ascii_lowercase();
+        if clean.is_empty() {
+            return Ok(None);
+        }
+        let conn = self.lock_conn()?;
+        conn.query_row(
+            "SELECT domain, owner, technical_contact, registrar_account, hosting_provider,
+                    panel_url, auto_renew, tags_json, notes, updated_at
+             FROM domain_notes WHERE domain = ?1",
+            params![clean],
+            |row| {
+                let tags_str: String = row.get(7)?;
+                let tags: Vec<String> = serde_json::from_str(&tags_str).unwrap_or_default();
+                Ok(DomainNoteRecord {
+                    domain: row.get(0)?,
+                    owner: row.get(1)?,
+                    technical_contact: row.get(2)?,
+                    registrar_account: row.get(3)?,
+                    hosting_provider: row.get(4)?,
+                    panel_url: row.get(5)?,
+                    auto_renew: row.get::<_, i64>(6)? != 0,
+                    tags,
+                    notes: row.get(8)?,
+                    updated_at: row.get(9)?,
+                })
+            },
+        )
+        .optional()
+        .map_err(|e| format!("Failed loading domain note '{clean}': {e}"))
+    }
+
+    pub fn list_domain_notes(&self) -> Result<Vec<DomainNoteRecord>, String> {
+        let conn = self.lock_conn()?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT domain, owner, technical_contact, registrar_account, hosting_provider,
+                        panel_url, auto_renew, tags_json, notes, updated_at
+                 FROM domain_notes ORDER BY domain ASC",
+            )
+            .map_err(|e| format!("Failed preparing domain_notes query: {e}"))?;
+        let rows = stmt
+            .query_map([], |row| {
+                let tags_str: String = row.get(7)?;
+                let tags: Vec<String> = serde_json::from_str(&tags_str).unwrap_or_default();
+                Ok(DomainNoteRecord {
+                    domain: row.get(0)?,
+                    owner: row.get(1)?,
+                    technical_contact: row.get(2)?,
+                    registrar_account: row.get(3)?,
+                    hosting_provider: row.get(4)?,
+                    panel_url: row.get(5)?,
+                    auto_renew: row.get::<_, i64>(6)? != 0,
+                    tags,
+                    notes: row.get(8)?,
+                    updated_at: row.get(9)?,
+                })
+            })
+            .map_err(|e| format!("Failed mapping domain_notes rows: {e}"))?;
+        let mut out = Vec::new();
+        for r in rows {
+            out.push(r.map_err(|e| format!("Row read error: {e}"))?);
+        }
+        Ok(out)
+    }
+
+    pub fn save_domain_note(&self, input: &DomainNoteInput) -> Result<DomainNoteRecord, String> {
+        let clean = input.domain.trim().to_ascii_lowercase();
+        if clean.is_empty() {
+            return Err("Domain is required".to_string());
+        }
+        let now = Utc::now().to_rfc3339();
+        let tags: Vec<String> = input
+            .tags
+            .iter()
+            .map(|t| t.trim().to_string())
+            .filter(|t| !t.is_empty())
+            .collect();
+        let tags_json = serde_json::to_string(&tags).unwrap_or_else(|_| "[]".to_string());
+        let conn = self.lock_conn()?;
+        conn.execute(
+            "INSERT INTO domain_notes (domain, owner, technical_contact, registrar_account, hosting_provider, panel_url, auto_renew, tags_json, notes, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+             ON CONFLICT(domain) DO UPDATE SET
+               owner = excluded.owner,
+               technical_contact = excluded.technical_contact,
+               registrar_account = excluded.registrar_account,
+               hosting_provider = excluded.hosting_provider,
+               panel_url = excluded.panel_url,
+               auto_renew = excluded.auto_renew,
+               tags_json = excluded.tags_json,
+               notes = excluded.notes,
+               updated_at = excluded.updated_at",
+            params![
+                clean,
+                input.owner.trim(),
+                input.technical_contact.trim(),
+                input.registrar_account.trim(),
+                input.hosting_provider.trim(),
+                input.panel_url.trim(),
+                if input.auto_renew { 1i64 } else { 0i64 },
+                tags_json,
+                input.notes.trim(),
+                now,
+            ],
+        )
+        .map_err(|e| format!("Failed saving domain note '{clean}': {e}"))?;
+
+        Ok(DomainNoteRecord {
+            domain: clean,
+            owner: input.owner.trim().to_string(),
+            technical_contact: input.technical_contact.trim().to_string(),
+            registrar_account: input.registrar_account.trim().to_string(),
+            hosting_provider: input.hosting_provider.trim().to_string(),
+            panel_url: input.panel_url.trim().to_string(),
+            auto_renew: input.auto_renew,
+            tags,
+            notes: input.notes.trim().to_string(),
+            updated_at: now,
+        })
+    }
+
+    pub fn delete_domain_note(&self, domain: &str) -> Result<(), String> {
+        let clean = domain.trim().to_ascii_lowercase();
+        let conn = self.lock_conn()?;
+        conn.execute("DELETE FROM domain_notes WHERE domain = ?1", params![clean])
+            .map_err(|e| format!("Failed deleting domain note '{clean}': {e}"))?;
+        Ok(())
     }
 }
 
@@ -2697,5 +3104,73 @@ mod tests {
         let restored = db.import_backup_tables(&backup).unwrap();
         assert!(restored >= 1);
         assert_eq!(db.list_provider_credentials().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn test_change_ledger_and_domain_notes_backup_roundtrip() {
+        let db = AnalyticsDb::open_in_memory().unwrap();
+        let recorded = db
+            .record_change_ledger_events(&[
+                ChangeLedgerInput {
+                    domain: "EXAMPLE.COM".to_string(),
+                    event_type: "nameservers".to_string(),
+                    field: "Nameservers".to_string(),
+                    severity: "critical".to_string(),
+                    message: "NS changed".to_string(),
+                    source: "auto".to_string(),
+                    muted: false,
+                    detected_at: Some("2026-12-01T12:00:00Z".to_string()),
+                },
+                ChangeLedgerInput {
+                    domain: "other.org".to_string(),
+                    event_type: "ports".to_string(),
+                    field: "Exposed Ports".to_string(),
+                    severity: "critical".to_string(),
+                    message: "Port 3306 opened".to_string(),
+                    source: "inspect".to_string(),
+                    muted: true,
+                    detected_at: None,
+                },
+            ])
+            .unwrap();
+        assert_eq!(recorded, 2);
+
+        let filtered = db
+            .list_change_ledger(Some("example.com"), Some("nameservers"), 50)
+            .unwrap();
+        assert_eq!(filtered.len(), 1);
+        assert_eq!(filtered[0].field, "Nameservers");
+
+        let saved_note = db
+            .save_domain_note(&DomainNoteInput {
+                domain: "EXAMPLE.COM".to_string(),
+                owner: "Ops Team".to_string(),
+                technical_contact: "noc@example.com".to_string(),
+                registrar_account: "Cloudflare Main".to_string(),
+                hosting_provider: "AWS".to_string(),
+                panel_url: "https://dash.cloudflare.com".to_string(),
+                auto_renew: true,
+                tags: vec!["prod".to_string(), "tier1".to_string()],
+                notes: "Do not modify MX without ticket.".to_string(),
+            })
+            .unwrap();
+        assert_eq!(saved_note.domain, "example.com");
+        assert_eq!(db.list_domain_notes().unwrap().len(), 1);
+
+        let backup = db.export_backup_tables().unwrap();
+        assert_eq!(backup["domain_notes"].as_array().unwrap().len(), 1);
+        assert_eq!(backup["change_ledger"].as_array().unwrap().len(), 2);
+
+        db.delete_domain_note("example.com").unwrap();
+        db.clear_change_ledger(None).unwrap();
+        assert!(db.get_domain_note("example.com").unwrap().is_none());
+        assert!(db.list_change_ledger(None, None, 50).unwrap().is_empty());
+
+        let restored = db.import_backup_tables(&backup).unwrap();
+        assert!(restored >= 3);
+        let note_after = db.get_domain_note("example.com").unwrap().unwrap();
+        assert_eq!(note_after.owner, "Ops Team");
+        assert_eq!(note_after.tags, vec!["prod".to_string(), "tier1".to_string()]);
+        assert_eq!(db.list_change_ledger(None, None, 50).unwrap().len(), 2);
     }
 }

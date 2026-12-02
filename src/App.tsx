@@ -46,6 +46,7 @@ import {
   Zap,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { AdminOpsPanel } from "./components/AdminOpsPanel";
 import { BulkCheckerPanel } from "./components/BulkCheckerPanel";
 import { AnalyticsPanel } from "./components/AnalyticsPanel";
 import { BackupSchedulesModal } from "./components/BackupSchedulesModal";
@@ -88,6 +89,9 @@ import { ZoneExportPanel } from "./components/ZoneExportPanel";
 import {
   auditSaveSnapshot,
   checkAppUpdate,
+  copyToClipboard,
+  getPublicIp,
+  ledgerRecordEvents,
   queryDomain,
   recheckSecurity,
   runBulkCheck,
@@ -138,10 +142,12 @@ import {
 import { type ThemePreference, useTheme } from "./lib/theme";
 import {
   computeDrifts,
+  driftEventType,
   driftKey,
   filterAlertableDrifts,
   findNewDrifts,
   isEntryDueForCheck,
+  isInMaintenance,
   loadWatchlist,
   loadWatchlistAlerts,
   loadWatchlistSettings,
@@ -180,6 +186,7 @@ import type {
   BulkDomainResult,
   DnsQueryReport,
   HistoryEntry,
+  PublicIpInfo,
   QueryProgressEvent,
   RecordTypeName,
   ResolverId,
@@ -214,7 +221,8 @@ type ActiveTab =
   | "site-audit"
   | "analytics"
   | "diff"
-  | "zone";
+  | "zone"
+  | "admin-ops";
 
 const HISTORY_KEY = "domain_tools_history_v1";
 const LEGACY_HISTORY_KEY = "dns_verifier_history_v1";
@@ -380,6 +388,10 @@ export function App() {
   const watchlistRef = useRef<WatchlistEntry[]>(watchlist);
   const watchlistSettingsRef = useRef<WatchlistSettings>(watchlistSettings);
   const watchlistInFlightRef = useRef(false);
+  const [publicIp, setPublicIp] = useState<PublicIpInfo | null>(null);
+  const [publicIpLoading, setPublicIpLoading] = useState(false);
+  const publicIpInFlightRef = useRef(false);
+  const recordedLedgerKeysRef = useRef<Map<string, Set<string>>>(new Map());
 
   useEffect(() => {
     watchlistRef.current = watchlist;
@@ -460,6 +472,54 @@ export function App() {
     setIpScanNonce((n) => n + 1);
     setWorkspace("ip-scan");
   }, []);
+
+  const refreshPublicIp = useCallback(
+    async (opts?: { silent?: boolean }) => {
+      if (publicIpInFlightRef.current) return;
+      publicIpInFlightRef.current = true;
+      setPublicIpLoading(true);
+      try {
+        const info = await getPublicIp();
+        setPublicIp(info);
+        if (!opts?.silent) {
+          if (info.primary_ip) {
+            notify(`Public IP: ${info.primary_ip}`);
+          } else {
+            notify(info.error ?? "Unable to detect public IP");
+          }
+        }
+      } catch (err) {
+        const msg = String(err);
+        setPublicIp({
+          ipv4: null,
+          ipv6: null,
+          primary_ip: null,
+          city: null,
+          region: null,
+          country: null,
+          country_code: null,
+          isp: null,
+          org: null,
+          asn: null,
+          timezone: null,
+          source: null,
+          fetched_at: new Date().toISOString(),
+          error: msg,
+        });
+        if (!opts?.silent) {
+          notify(`Public IP lookup failed: ${msg}`);
+        }
+      } finally {
+        publicIpInFlightRef.current = false;
+        setPublicIpLoading(false);
+      }
+    },
+    [notify],
+  );
+
+  useEffect(() => {
+    void refreshPublicIp({ silent: true });
+  }, [refreshPublicIp]);
 
   const updateWatchlist = useCallback((next: WatchlistEntry[]) => {
     watchlistRef.current = next;
@@ -545,6 +605,16 @@ export function App() {
         const byDomain = new Map(results.map((r) => [r.domain.toLowerCase(), r]));
         const nowIso = new Date().toISOString();
         const generatedEvents: WatchlistAlertEvent[] = [];
+        const ledgerBatch: {
+          domain: string;
+          event_type: string;
+          field: string;
+          severity: string;
+          message: string;
+          source: string;
+          muted: boolean;
+          detected_at: string;
+        }[] = [];
         let totalDrifts = 0;
 
         const updated = watchlistRef.current.map((entry) => {
@@ -553,6 +623,7 @@ export function App() {
           const snap = snapshotFromBulk(res);
           const baseline = entry.baseline ?? snap;
           const drifts = computeDrifts(baseline, snap);
+          const inMaint = isInMaintenance(entry);
           const alertableDrifts = filterAlertableDrifts(
             drifts,
             entry,
@@ -560,10 +631,33 @@ export function App() {
           );
           totalDrifts += alertableDrifts.length;
 
-          const newDrifts = findNewDrifts(
-            alertableDrifts,
-            entry.lastNotifiedDriftKeys,
-          );
+          const domainKey = entry.domain.toLowerCase();
+          const recordedSet =
+            recordedLedgerKeysRef.current.get(domainKey) ??
+            new Set(entry.lastNotifiedDriftKeys ?? []);
+          for (const d of drifts) {
+            const dk = driftKey(d);
+            if (!recordedSet.has(dk)) {
+              recordedSet.add(dk);
+              const isMutedOrMaint =
+                inMaint || !alertableDrifts.some((ad) => driftKey(ad) === dk);
+              ledgerBatch.push({
+                domain: entry.domain,
+                event_type: driftEventType(d) ?? "general",
+                field: d.field,
+                severity: d.severity,
+                message: d.message,
+                source,
+                muted: isMutedOrMaint,
+                detected_at: nowIso,
+              });
+            }
+          }
+          recordedLedgerKeysRef.current.set(domainKey, recordedSet);
+
+          const newDrifts = inMaint
+            ? []
+            : findNewDrifts(alertableDrifts, entry.lastNotifiedDriftKeys);
           if (newDrifts.length > 0) {
             generatedEvents.push({
               id: `${entry.domain}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
@@ -581,11 +675,16 @@ export function App() {
             latest: snap,
             drifts,
             lastCheckedAt: nowIso,
-            lastNotifiedDriftKeys: alertableDrifts.map(driftKey),
+            lastNotifiedDriftKeys: inMaint
+              ? entry.lastNotifiedDriftKeys
+              : alertableDrifts.map(driftKey),
           };
         });
 
         updateWatchlist(updated);
+        if (ledgerBatch.length > 0) {
+          void ledgerRecordEvents(ledgerBatch).catch(() => {});
+        }
 
         if (generatedEvents.length > 0) {
           updateWatchlistAlerts((prev) => [...generatedEvents, ...prev]);
@@ -1476,16 +1575,45 @@ export function App() {
           const snap = snapshotFromReport(res);
           const baseline = inspectTarget.baseline ?? snap;
           const drifts = computeDrifts(baseline, snap);
+          const inMaint = isInMaintenance(inspectTarget);
           const alertableDrifts = filterAlertableDrifts(
             drifts,
             inspectTarget,
             watchlistSettingsRef.current,
           );
-          const newDrifts = findNewDrifts(
-            alertableDrifts,
-            inspectTarget.lastNotifiedDriftKeys,
-          );
+          const newDrifts = inMaint
+            ? []
+            : findNewDrifts(
+                alertableDrifts,
+                inspectTarget.lastNotifiedDriftKeys,
+              );
           const nowIso = new Date().toISOString();
+          const domainKey = res.domain.toLowerCase();
+          const recordedSet =
+            recordedLedgerKeysRef.current.get(domainKey) ??
+            new Set(inspectTarget.lastNotifiedDriftKeys ?? []);
+          const ledgerBatch = drifts
+            .filter((d) => !recordedSet.has(driftKey(d)))
+            .map((d) => {
+              const dk = driftKey(d);
+              recordedSet.add(dk);
+              return {
+                domain: res.domain,
+                event_type: driftEventType(d) ?? "general",
+                field: d.field,
+                severity: d.severity,
+                message: d.message,
+                source: "inspect",
+                muted:
+                  inMaint ||
+                  !alertableDrifts.some((ad) => driftKey(ad) === dk),
+                detected_at: nowIso,
+              };
+            });
+          recordedLedgerKeysRef.current.set(domainKey, recordedSet);
+          if (ledgerBatch.length > 0) {
+            void ledgerRecordEvents(ledgerBatch).catch(() => {});
+          }
           const nextWatchlist = watchlistRef.current.map((w) =>
             w.domain.toLowerCase() === res.domain.toLowerCase()
               ? {
@@ -1494,7 +1622,9 @@ export function App() {
                   latest: snap,
                   drifts,
                   lastCheckedAt: nowIso,
-                  lastNotifiedDriftKeys: alertableDrifts.map(driftKey),
+                  lastNotifiedDriftKeys: inMaint
+                    ? w.lastNotifiedDriftKeys
+                    : alertableDrifts.map(driftKey),
                 }
               : w,
           );
@@ -1956,12 +2086,13 @@ export function App() {
           </div>
 
           {/* Row 2: Workspace Navigation Bar */}
-          <nav className="flex items-center overflow-x-auto px-5 py-1.5">
-            <div
-              className="inline-flex items-center gap-1"
-              role="tablist"
-              aria-label="Workspace mode"
-            >
+          <div className="flex items-center justify-between gap-2.5 px-4 py-1.5 sm:px-5">
+            <nav className="min-w-0 flex-1 overflow-x-auto">
+              <div
+                className="inline-flex items-center gap-1"
+                role="tablist"
+                aria-label="Workspace mode"
+              >
               {(
                 [
                   ["home", "Home", LayoutDashboard],
@@ -2008,8 +2139,85 @@ export function App() {
                   </button>
                 );
               })}
+              </div>
+            </nav>
+
+            <div className="flex shrink-0 items-center gap-1.5 rounded-lg border border-line bg-surface-alt/80 px-2 py-1 text-[11px] sm:px-2.5">
+              <span
+                className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                  publicIpLoading
+                    ? "animate-pulse bg-sky-500"
+                    : publicIp?.primary_ip
+                      ? "bg-emerald-500"
+                      : "bg-amber-500"
+                }`}
+              />
+              <span className="hidden text-ink-muted 2xl:inline">My IP:</span>
+              {publicIp?.primary_ip ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!publicIp.primary_ip) return;
+                    void copyToClipboard(publicIp.primary_ip);
+                    notify(`Copied public IP ${publicIp.primary_ip}`);
+                  }}
+                  title={[
+                    publicIp.ipv4 ? `IPv4: ${publicIp.ipv4}` : null,
+                    publicIp.ipv6 ? `IPv6: ${publicIp.ipv6}` : null,
+                    publicIp.asn || publicIp.isp || publicIp.org
+                      ? [
+                          publicIp.asn ? `AS${publicIp.asn}` : null,
+                          publicIp.isp ?? publicIp.org,
+                        ]
+                          .filter(Boolean)
+                          .join(" · ")
+                      : null,
+                    [publicIp.city, publicIp.region, publicIp.country]
+                      .filter(Boolean)
+                      .join(", ") || null,
+                    "Click to copy",
+                  ]
+                    .filter(Boolean)
+                    .join(" | ")}
+                  className={`whitespace-nowrap font-mono font-medium text-ink transition hover:text-sky-600 dark:hover:text-sky-400 ${
+                    publicIp.primary_ip.includes(":")
+                      ? "max-w-[160px] truncate sm:max-w-[220px] xl:max-w-none"
+                      : ""
+                  }`}
+                >
+                  {publicIp.primary_ip}
+                </button>
+              ) : (
+                <span
+                  title={publicIp?.error ?? "Detecting public IP address..."}
+                  className="whitespace-nowrap text-ink-muted"
+                >
+                  {publicIpLoading ? "Detecting IP..." : "IP unavailable"}
+                </span>
+              )}
+              {publicIp?.primary_ip && (
+                <button
+                  type="button"
+                  onClick={() => handleDeepScanIp(publicIp.primary_ip!)}
+                  title="Deep Scan My Public IP"
+                  className="rounded p-0.5 text-ink-muted transition hover:bg-surface hover:text-sky-600 dark:hover:text-sky-400"
+                >
+                  <Radar className="h-3 w-3" />
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => void refreshPublicIp()}
+                disabled={publicIpLoading}
+                title="Refresh Public IP"
+                className="rounded p-0.5 text-ink-muted transition hover:bg-surface hover:text-ink disabled:opacity-50"
+              >
+                <RefreshCw
+                  className={`h-3 w-3 ${publicIpLoading ? "animate-spin" : ""}`}
+                />
+              </button>
             </div>
-          </nav>
+          </div>
         </header>
 
         <main className="flex-1 overflow-y-auto p-6">
@@ -2096,6 +2304,10 @@ export function App() {
                 onOpenCommandPalette={() => setCommandPaletteOpen(true)}
                 onOpenWebhooks={() => setWebhooksModalOpen(true)}
                 onOpenBackupSchedules={() => setBackupModalOpen(true)}
+                publicIp={publicIp}
+                publicIpLoading={publicIpLoading}
+                onRefreshPublicIp={() => void refreshPublicIp()}
+                onNotify={notify}
               />
             )}
 
@@ -2104,6 +2316,9 @@ export function App() {
                 initialIp={ipScanTarget}
                 autoRunNonce={ipScanNonce}
                 cacheTtl={cacheTtl}
+                publicIp={publicIp}
+                publicIpLoading={publicIpLoading}
+                onRefreshPublicIp={() => void refreshPublicIp()}
                 onInspectDomain={(d) => handleInspectFromUtility(d)}
                 onNotify={notify}
               />
@@ -2583,6 +2798,20 @@ export function App() {
                         >
                           <FileCode2 className="h-3.5 w-3.5" />
                           Zone &amp; Sync
+                        </button>
+                        )}
+                        {isTabVisible(tabPrefs, "admin-ops", activeTab) && (
+                        <button
+                          type="button"
+                          onClick={() => setActiveTab("admin-ops")}
+                          className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition ${
+                            activeTab === "admin-ops"
+                              ? "bg-sky-500/15 text-sky-700 ring-1 ring-sky-500/30 dark:text-sky-300"
+                              : "text-ink-muted hover:bg-surface-alt hover:text-ink"
+                          }`}
+                        >
+                          <Server className="h-3.5 w-3.5" />
+                          Admin Ops
                         </button>
                         )}
 
@@ -3225,6 +3454,14 @@ export function App() {
                       <ZoneExportPanel
                         report={report}
                         selectedResolverId={selectedResolverId}
+                        onNotify={notify}
+                      />
+                    )}
+
+                    {activeTab === "admin-ops" && (
+                      <AdminOpsPanel
+                        report={report}
+                        onDeepScanIp={handleDeepScanIp}
                         onNotify={notify}
                       />
                     )}
