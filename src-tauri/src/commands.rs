@@ -1,6 +1,7 @@
 use std::sync::atomic::Ordering;
 
 use tauri::{Emitter, State};
+use tauri_plugin_notification::{NotificationExt, PermissionState};
 
 use crate::analytics::models::{
     AnalyticsAlertRecord, AnalyticsConnectionTestResult, AnalyticsDailyActivityResponse,
@@ -868,4 +869,58 @@ pub async fn domain_notes_delete(
     domain: String,
 ) -> Result<(), String> {
     state.db.delete_domain_note(&domain)
+}
+
+fn permission_state_label(state: PermissionState) -> String {
+    match state {
+        PermissionState::Granted => "granted".to_string(),
+        PermissionState::Denied => "denied".to_string(),
+        PermissionState::Prompt | PermissionState::PromptWithRationale => "default".to_string(),
+    }
+}
+
+#[tauri::command]
+pub async fn notification_permission_state(app: tauri::AppHandle) -> Result<String, String> {
+    let state = app
+        .notification()
+        .permission_state()
+        .map_err(|e| format!("Failed checking notification permission state: {e}"))?;
+    Ok(permission_state_label(state))
+}
+
+#[tauri::command]
+pub async fn notification_request_permission(app: tauri::AppHandle) -> Result<String, String> {
+    let state = app
+        .notification()
+        .request_permission()
+        .map_err(|e| format!("Failed requesting notification permission: {e}"))?;
+    Ok(permission_state_label(state))
+}
+
+#[tauri::command]
+pub async fn send_system_notification(
+    app: tauri::AppHandle,
+    title: String,
+    body: String,
+) -> Result<bool, String> {
+    let notif = app.notification();
+    let mut state = notif
+        .permission_state()
+        .map_err(|e| format!("Failed checking notification permission state: {e}"))?;
+    if state != PermissionState::Granted {
+        state = notif
+            .request_permission()
+            .map_err(|e| format!("Failed requesting notification permission: {e}"))?;
+    }
+    if state != PermissionState::Granted {
+        return Ok(false);
+    }
+
+    notif
+        .builder()
+        .title(title)
+        .body(body)
+        .show()
+        .map_err(|e| format!("Failed displaying system notification: {e}"))?;
+    Ok(true)
 }

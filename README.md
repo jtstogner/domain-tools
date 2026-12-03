@@ -1,8 +1,8 @@
 # Domain Tools
 
-> **v0.21.0** · Cross-platform desktop DNS, security posture, SEO & performance auditing, IP intelligence, watchlist & uptime monitoring, Google Analytics 4 & Search Console reporting suite built with **Tauri v2**, **React 19**, **TypeScript**, **Rust**, and **SQLite**.
+> **v0.21.1** · Cross-platform desktop DNS, security posture, SEO & performance auditing, IP intelligence, watchlist & uptime monitoring, Google Analytics 4 & Search Console reporting suite built with **Tauri v2**, **React 19**, **TypeScript**, **Rust**, and **SQLite**.
 
-[![Version](https://img.shields.io/badge/version-0.21.0-0ea5e9.svg)](https://github.com/jtstogner/domain-tools/releases)
+[![Version](https://img.shields.io/badge/version-0.21.1-0ea5e9.svg)](https://github.com/jtstogner/domain-tools/releases)
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
 [![Built with Tauri](https://img.shields.io/badge/Tauri-v2-FFC131.svg)](https://v2.tauri.app/)
 
@@ -15,7 +15,7 @@
 ### 1. Command Center, Palette & System Tray
 - **Unified Home Dashboard (`Home`) & Live Public IP:** Omnibox router (auto-dispatches domain lookups vs. IPv4/IPv6 Deep Scans), persistent header/home **My Public IP** detection (`IPv4`, `IPv6`, ASN/ISP & location), 4 live KPI cards, expiring SSL/domain summary, live GA4 site strip, recent alerts, and quick workspace launchers.
 - **Global Command Palette (`Ctrl+K` / `Cmd+K`):** Instant fuzzy launcher for workspaces, inspector tabs, watched/GA4/recent domains, omnibox lookups, theme cycling, webhook settings, GA4 sync, cache clear, and update checks.
-- **System Tray Mode:** Minimize to system tray on close (`Tray` toggle) with live active GA4 user & watchlist alert tooltip counts.
+- **System Tray & Native OS Notifications:** Minimize to system tray on close (`Tray` toggle) with live active GA4 user & watchlist alert tooltip counts, backed by cross-platform **Native OS System Notifications** (`tauri-plugin-notification`) with per-category controls and **Test** buttons for Watchlist Drift, GA4 Flagged Pages & Visitors, and Live Monitor Outages.
 - **GitHub Release Update Checker:** Checks on startup (if 12h elapsed) and automatically re-checks every 12 hours while running, selecting OS-specific installers.
 
 ### 2. Domain Inspector
@@ -46,7 +46,7 @@
 - **Live Realtime & Theme-Aware Geo Map:** Active users (`30m` / `5m`), New vs. Returning (`30m` & today intraday), device breakdown, GA4 token quota tracker with automatic quota-saver throttling, Top Active Pages, and an interactive **Auto-Fit / US / World** SVG map that frames active visitor pins regionally and adapts to Light, Dark, and System themes.
 - **Daily Visitor Persistence (`new` vs `returning`):** Automatically syncs all enabled domains in the background and merges live sessions into SQLite (`visitor_profiles` + `visitor_steps`), preserving multi-day visitor timelines, stacked daily New vs. Returning trend charts, **By Visitor** / **By Page** grouping, and **CSV / JSON** export.
 - **Google Search Console (`Search Console`):** Reuses the saved service account to fetch clicks, impressions, CTR, average position, top queries, landing pages, and devices (cached 6h in SQLite).
-- **3-Tier Chimes & Flagged Pages:** Distinct Web Audio chimes + desktop alerts + persistent alert log for New Visitors, Returning Visitors ("Boomerang"), and custom Flagged Pages.
+- **3-Tier Chimes, Flagged Pages & Native OS Alerts:** Distinct Web Audio chimes, native OS system notifications (with independent **Flagged Page Hits**, **New & Returning Visitors**, **Watchlist Drift**, and **Live Monitor Outages** switches + Test button), and a persistent alert log.
 
 ### 6. Bulk Checker, Live Monitor (SQLite SLA) & Utilities Suite
 - **Bulk Checker & Side-by-Side Comparison:** Concurrent DNS/SSL/email/WHOIS checks across up to 100 domains with 1-click Watchlist saving, plus side-by-side comparison of 2–4 peer/competitor domains with Markdown export.

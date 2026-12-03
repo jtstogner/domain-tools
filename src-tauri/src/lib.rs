@@ -19,6 +19,7 @@ pub struct TraySettingsState {
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_notification::init())
         .setup(|app| {
             let data_dir = app
                 .path()
@@ -171,7 +172,10 @@ pub fn run() {
             commands::domain_notes_get,
             commands::domain_notes_list,
             commands::domain_notes_save,
-            commands::domain_notes_delete
+            commands::domain_notes_delete,
+            commands::notification_permission_state,
+            commands::notification_request_permission,
+            commands::send_system_notification
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

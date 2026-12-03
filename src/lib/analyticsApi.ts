@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { sendNativeNotification } from "./notifications";
 import type {
   AnalyticsAlertRecord,
   AnalyticsConnectionTestResult,
@@ -264,31 +265,9 @@ export function sendAnalyticsDesktopNotification(
   title: string,
   body: string,
   onClick?: () => void,
+  category: "flaggedPages" | "ga4Visitors" = "flaggedPages",
 ): void {
-  if (typeof window === "undefined" || !("Notification" in window)) return;
-  const trigger = () => {
-    try {
-      const n = new Notification(title, { body });
-      if (onClick) {
-        n.onclick = () => {
-          window.focus();
-          onClick();
-        };
-      }
-    } catch {
-      // Ignore notification errors
-    }
-  };
-
-  if (Notification.permission === "granted") {
-    trigger();
-  } else if (Notification.permission === "default") {
-    void Notification.requestPermission()
-      .then((perm) => {
-        if (perm === "granted") trigger();
-      })
-      .catch(() => {});
-  }
+  void sendNativeNotification({ category, title, body, onClick });
 }
 
 export function formatEngagement(seconds: number, events: number): string {

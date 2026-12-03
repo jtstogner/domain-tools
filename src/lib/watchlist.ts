@@ -1,4 +1,5 @@
 import type { BulkDomainResult, DnsQueryReport } from "../types/dns";
+import { sendNativeNotification } from "./notifications";
 
 export interface WatchlistSnapshot {
   capturedAt: string;
@@ -809,22 +810,10 @@ export function sendDesktopNotification(
   body: string,
   onClick?: () => void,
 ): void {
-  if (typeof window === "undefined" || !("Notification" in window)) return;
-  if (window.Notification.permission === "granted") {
-    try {
-      const notif = new window.Notification(title, { body });
-      if (onClick) {
-        notif.onclick = () => {
-          try {
-            window.focus();
-          } catch {
-            // Ignore focus error
-          }
-          onClick();
-        };
-      }
-    } catch {
-      // Ignore notification errors in restricted webviews
-    }
-  }
+  void sendNativeNotification({
+    category: "watchlistDrift",
+    title,
+    body,
+    onClick,
+  });
 }

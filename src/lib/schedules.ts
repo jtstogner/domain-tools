@@ -66,6 +66,7 @@ const BACKUP_LOCAL_KEYS = [
   "domain_tools_theme_v1",
   "domain_tools_minimize_to_tray_v1",
   "domain_tools_tab_prefs_v1",
+  "domain_tools_system_notifications_v1",
 ] as const;
 
 export function collectBackupLocalState(): Record<string, unknown> {

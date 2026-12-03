@@ -48,6 +48,16 @@ import {
   playReturningVisitorChime,
 } from "../lib/analyticsApi";
 import { saveExport } from "../lib/api";
+import {
+  getSystemNotificationPermission,
+  loadSystemNotificationPrefs,
+  requestSystemNotificationPermission,
+  saveSystemNotificationPrefs,
+  sendNativeNotification,
+  SYSTEM_NOTIF_PREFS_EVENT,
+  type SystemNotificationPermission,
+  type SystemNotificationPrefs,
+} from "../lib/notifications";
 import type {
   AnalyticsAlertRecord,
   AnalyticsConnectionTestResult,
@@ -242,6 +252,31 @@ export function AnalyticsPanel({
   // Alerts & Flagged pages state
   const [newFlagInput, setNewFlagInput] = useState("");
   const [alertsScopeAll, setAlertsScopeAll] = useState(false);
+  const [sysNotifPrefs, setSysNotifPrefs] = useState<SystemNotificationPrefs>(
+    loadSystemNotificationPrefs,
+  );
+  const [sysNotifPerm, setSysNotifPerm] =
+    useState<SystemNotificationPermission>("default");
+
+  useEffect(() => {
+    let active = true;
+    void getSystemNotificationPermission().then((perm) => {
+      if (active) setSysNotifPerm(perm);
+    });
+    const onPrefsChanged = () => {
+      setSysNotifPrefs(loadSystemNotificationPrefs());
+    };
+    window.addEventListener(SYSTEM_NOTIF_PREFS_EVENT, onPrefsChanged);
+    return () => {
+      active = false;
+      window.removeEventListener(SYSTEM_NOTIF_PREFS_EVENT, onPrefsChanged);
+    };
+  }, []);
+
+  const updateSysNotifPrefs = (next: SystemNotificationPrefs) => {
+    setSysNotifPrefs(next);
+    saveSystemNotificationPrefs(next);
+  };
 
   // Settings form state
   const [editingOriginalDomain, setEditingOriginalDomain] = useState<
@@ -1526,6 +1561,132 @@ export function AnalyticsPanel({
                 >
                   <Volume2 className="h-3.5 w-3.5" />
                   Test Flagged Page Fanfare
+                </button>
+              </div>
+            </div>
+
+            <div className="rounded-xl border border-line bg-surface p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Bell className="h-4 w-4 text-sky-600 dark:text-sky-400" />
+                  <span className="text-xs font-semibold text-ink">
+                    Native System Notifications (OS)
+                  </span>
+                </div>
+                <span
+                  className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                    sysNotifPerm === "granted" && sysNotifPrefs.enabled
+                      ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+                      : sysNotifPerm === "denied"
+                        ? "bg-rose-500/15 text-rose-700 dark:text-rose-300"
+                        : "bg-amber-500/15 text-amber-700 dark:text-amber-300"
+                  }`}
+                >
+                  {sysNotifPerm === "granted"
+                    ? sysNotifPrefs.enabled
+                      ? "Granted · Active"
+                      : "Granted · Paused"
+                    : sysNotifPerm === "denied"
+                      ? "Blocked by OS"
+                      : sysNotifPerm === "unavailable"
+                        ? "Unavailable"
+                        : "Permission Needed"}
+                </span>
+              </div>
+              <p className="text-xs text-ink-muted">
+                Push real OS banners (Linux/macOS/Windows) even when minimized to tray. Choose which event streams trigger native alerts:
+              </p>
+
+              <div className="flex flex-wrap gap-1.5">
+                <button
+                  type="button"
+                  onClick={() =>
+                    updateSysNotifPrefs({
+                      ...sysNotifPrefs,
+                      enabled: !sysNotifPrefs.enabled,
+                    })
+                  }
+                  className={`rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition ${
+                    sysNotifPrefs.enabled
+                      ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+                      : "border-line bg-surface-alt text-ink-muted"
+                  }`}
+                >
+                  Master: {sysNotifPrefs.enabled ? "On" : "Off"}
+                </button>
+                {(
+                  [
+                    ["flaggedPages", "Flagged Page Hits"],
+                    ["ga4Visitors", "New & Returning Visitors"],
+                    ["watchlistDrift", "Watchlist Drift"],
+                    ["uptimeOutages", "Live Monitor Outages"],
+                  ] as const
+                ).map(([key, label]) => {
+                  const active = sysNotifPrefs.enabled && sysNotifPrefs[key];
+                  return (
+                    <button
+                      key={key}
+                      type="button"
+                      disabled={!sysNotifPrefs.enabled}
+                      onClick={() =>
+                        updateSysNotifPrefs({
+                          ...sysNotifPrefs,
+                          [key]: !sysNotifPrefs[key],
+                        })
+                      }
+                      className={`rounded-lg border px-2.5 py-1 text-[11px] font-medium transition disabled:opacity-45 ${
+                        active
+                          ? "border-sky-500/40 bg-sky-500/15 text-sky-700 dark:text-sky-300"
+                          : "border-line bg-surface-alt text-ink-muted hover:text-ink"
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                {sysNotifPerm !== "granted" && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void requestSystemNotificationPermission().then((p) => {
+                        setSysNotifPerm(p);
+                        onNotify(
+                          p === "granted"
+                            ? "OS notification permission granted"
+                            : `Notification permission: ${p}`,
+                        );
+                      });
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-sky-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-sky-500"
+                  >
+                    <Bell className="h-3.5 w-3.5" />
+                    Enable OS Notifications
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    void sendNativeNotification({
+                      category: "test",
+                      title: `${activeConfig.domain} — Test OS Notification`,
+                      body: "Native system notifications are working for flagged pages, drift alerts, and outages.",
+                    }).then(async (sent) => {
+                      const perm = await getSystemNotificationPermission();
+                      setSysNotifPerm(perm);
+                      onNotify(
+                        sent
+                          ? "Sent native OS test notification"
+                          : "Notification blocked or unavailable on this OS",
+                      );
+                    });
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-line-strong bg-surface-alt px-3 py-1.5 text-xs font-medium text-ink-secondary hover:border-sky-500/40 hover:text-ink"
+                >
+                  <Bell className="h-3.5 w-3.5 text-sky-600 dark:text-sky-400" />
+                  Send Test OS Notification
                 </button>
               </div>
             </div>

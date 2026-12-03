@@ -16,6 +16,7 @@ import {
   uptimeListTargets,
   webhooksDispatch,
 } from "../lib/api";
+import { sendNativeNotification } from "../lib/notifications";
 import { isDomainInMaintenance, loadWatchlist } from "../lib/watchlist";
 import type {
   MonitorProbeResult,
@@ -101,6 +102,11 @@ export function LiveMonitorPanel({ initialTarget }: LiveMonitorPanelProps) {
       if (result.status === "down" && lastStatusRef.current !== "down") {
         const inMaint = isDomainInMaintenance(cleanTarget, loadWatchlist());
         if (!inMaint) {
+          void sendNativeNotification({
+            category: "uptimeOutages",
+            title: `Uptime Down: ${cleanTarget}`,
+            body: `${mode.toUpperCase()} probe failed: ${result.error ?? result.summary}`,
+          });
           void webhooksDispatch(
             "uptime_down",
             `Uptime Down: ${cleanTarget}`,
@@ -131,6 +137,11 @@ export function LiveMonitorPanel({ initialTarget }: LiveMonitorPanelProps) {
       if (lastStatusRef.current !== "down") {
         const inMaint = isDomainInMaintenance(cleanTarget, loadWatchlist());
         if (!inMaint) {
+          void sendNativeNotification({
+            category: "uptimeOutages",
+            title: `Uptime Down: ${cleanTarget}`,
+            body: `${mode.toUpperCase()} probe failed: ${String(err)}`,
+          });
           void webhooksDispatch(
             "uptime_down",
             `Uptime Down: ${cleanTarget}`,

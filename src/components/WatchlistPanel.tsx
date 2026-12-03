@@ -30,6 +30,15 @@ import { PortfoliosPanel } from "./PortfoliosPanel";
 import { RenewalCalendarPanel } from "./RenewalCalendarPanel";
 import { formatRelativeAge } from "../lib/domainCache";
 import { loadPortfolios, savePortfolios } from "../lib/portfolios";
+import {
+  getSystemNotificationPermission,
+  loadSystemNotificationPrefs,
+  requestSystemNotificationPermission,
+  saveSystemNotificationPrefs,
+  sendNativeNotification,
+  SYSTEM_NOTIF_PREFS_EVENT,
+  type SystemNotificationPermission,
+} from "../lib/notifications";
 import { parseRegistrarImportText } from "../lib/registrarImport";
 import {
   computeDrifts,
@@ -121,14 +130,25 @@ export function WatchlistPanel({
   const [csvPortfolioName, setCsvPortfolioName] = useState("Imported Portfolio");
   const csvFileRef = useRef<HTMLInputElement>(null);
 
-  const [notifPerm, setNotifPerm] = useState<string>(() => {
-    if (typeof window === "undefined" || !("Notification" in window)) {
-      return "unavailable";
-    }
-    return window.Notification.permission;
-  });
+  const [notifPerm, setNotifPerm] =
+    useState<SystemNotificationPermission>("default");
 
   const importRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    let active = true;
+    const refreshPerm = () => {
+      void getSystemNotificationPermission().then((p) => {
+        if (active) setNotifPerm(p);
+      });
+    };
+    refreshPerm();
+    window.addEventListener(SYSTEM_NOTIF_PREFS_EVENT, refreshPerm);
+    return () => {
+      active = false;
+      window.removeEventListener(SYSTEM_NOTIF_PREFS_EVENT, refreshPerm);
+    };
+  }, []);
 
   const refreshLedger = useCallback(async () => {
     setLedgerLoading(true);
@@ -345,18 +365,36 @@ export function WatchlistPanel({
   };
 
   const handleEnableAlerts = async () => {
-    if (typeof window === "undefined" || !("Notification" in window)) {
-      setNotifPerm("unavailable");
-      onNotify("Desktop notifications are unavailable in this runtime");
-      return;
-    }
-    const perm = await window.Notification.requestPermission();
+    const perm = await requestSystemNotificationPermission();
     setNotifPerm(perm);
     if (perm === "granted") {
       onUpdateSettings({ ...settings, desktopNotifications: true });
-      onNotify("Desktop drift alerts enabled");
+      const sysPrefs = loadSystemNotificationPrefs();
+      saveSystemNotificationPrefs({
+        ...sysPrefs,
+        enabled: true,
+        watchlistDrift: true,
+      });
+      onNotify("Native OS drift alerts enabled");
+    } else if (perm === "unavailable") {
+      onNotify("System notifications are unavailable in this runtime");
     } else {
       onNotify(`Notification permission: ${perm}`);
+    }
+  };
+
+  const handleTestNotification = async () => {
+    const sent = await sendNativeNotification({
+      category: "test",
+      title: "Domain Tools — Test Notification",
+      body: "Native system notifications are active for Watchlist drift, flagged pages, and outages.",
+    });
+    const perm = await getSystemNotificationPermission();
+    setNotifPerm(perm);
+    if (sent) {
+      onNotify("Sent native system test notification");
+    } else {
+      onNotify("Notification permission denied or unavailable on this OS");
     }
   };
 
@@ -590,9 +628,15 @@ export function WatchlistPanel({
               if (notifPerm !== "granted") {
                 void handleEnableAlerts();
               } else {
+                const nextDesktop = !settings.desktopNotifications;
                 onUpdateSettings({
                   ...settings,
-                  desktopNotifications: !settings.desktopNotifications,
+                  desktopNotifications: nextDesktop,
+                });
+                const sysPrefs = loadSystemNotificationPrefs();
+                saveSystemNotificationPrefs({
+                  ...sysPrefs,
+                  watchlistDrift: nextDesktop,
                 });
               }
             }}
@@ -609,11 +653,21 @@ export function WatchlistPanel({
             )}
             {notifPerm === "granted"
               ? settings.desktopNotifications
-                ? "Desktop Alerts: On"
-                : "Desktop Alerts: Off"
+                ? "OS Alerts: On"
+                : "OS Alerts: Off"
               : notifPerm === "denied"
                 ? "Notifications Blocked"
-                : "Enable Desktop Alerts"}
+                : "Enable OS Alerts"}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => void handleTestNotification()}
+            title="Send a test native OS notification"
+            className="inline-flex items-center gap-1 rounded-lg border border-line-strong bg-surface-alt px-2.5 py-1 text-[11px] font-medium text-ink-secondary transition hover:border-sky-500/40 hover:text-ink"
+          >
+            <Bell className="h-3 w-3 text-sky-600 dark:text-sky-400" />
+            Test
           </button>
 
           <button

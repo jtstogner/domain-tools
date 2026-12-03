@@ -708,7 +708,7 @@ export function App() {
 
           if (curSettings.desktopNotifications) {
             sendDesktopNotification(
-              "Domain Tools Watchlist Alert",
+              "Domain Tools — Watchlist Drift",
               summaryBody,
               () => {
                 setWorkspace("watchlist");
@@ -892,6 +892,7 @@ export function App() {
             `${cfg.domain} — Flagged Page Hit`,
             `${hit.page_title} from ${hit.location_name}`,
             () => setWorkspace("analytics"),
+            "flaggedPages",
           );
           void webhooksDispatch(
             "ga4_flagged_page",
@@ -905,6 +906,7 @@ export function App() {
             `${cfg.domain} — ${kind} Visitor`,
             `${res.snapshot.active_users} active user(s) on site`,
             () => setWorkspace("analytics"),
+            "ga4Visitors",
           );
           void webhooksDispatch(
             "ga4_visitor",
@@ -1643,6 +1645,15 @@ export function App() {
             setActiveAlertBanner(evt);
             if (watchlistSettingsRef.current.soundAlerts) {
               playAlertChime();
+            }
+            if (watchlistSettingsRef.current.desktopNotifications) {
+              sendDesktopNotification(
+                "Domain Tools — Watchlist Drift",
+                `${res.domain}: ${newDrifts[0]?.message ?? "Configuration drift"}`,
+                () => {
+                  setWorkspace("watchlist");
+                },
+              );
             }
           }
         }
