@@ -19,6 +19,7 @@ import {
   GitBranch,
   Globe2,
   HeartPulse,
+  KeyRound,
   Layers,
   LayoutDashboard,
   ListChecks,
@@ -72,10 +73,12 @@ import {
 } from "./components/QueryProgressBanner";
 import { RecordsTable } from "./components/RecordsTable";
 import { RedirectsPanel } from "./components/RedirectsPanel";
+import { ReputationPanel } from "./components/ReputationPanel";
 import { SecurityPanel } from "./components/SecurityPanel";
 import { SeoPanel } from "./components/SeoPanel";
 import { SiteAuditPanel } from "./components/SiteAuditPanel";
 import { SubdomainsPanel } from "./components/SubdomainsPanel";
+import { ThreatIntelSettingsModal } from "./components/ThreatIntelKeysManager";
 import { TicketExportModal } from "./components/TicketExportModal";
 import { TlsPanel } from "./components/TlsPanel";
 import { TyposquatPanel } from "./components/TyposquatPanel";
@@ -211,6 +214,7 @@ type ActiveTab =
   | "network"
   | "redirects"
   | "health"
+  | "reputation"
   | "subdomains"
   | "typosquat"
   | "ports"
@@ -351,6 +355,7 @@ export function App() {
   const [tabPrefs, setTabPrefs] = useState<TabPreferences>(loadTabPrefs);
   const [tabPrefsOpen, setTabPrefsOpen] = useState(false);
   const [webhooksModalOpen, setWebhooksModalOpen] = useState(false);
+  const [threatKeysModalOpen, setThreatKeysModalOpen] = useState(false);
   const [backupModalOpen, setBackupModalOpen] = useState(false);
   const [schedules, setSchedules] = useState<ScheduledAuditJob[]>(loadSchedules);
   const schedulesRef = useRef<ScheduledAuditJob[]>(schedules);
@@ -2012,6 +2017,16 @@ export function App() {
 
             <button
               type="button"
+              onClick={() => setThreatKeysModalOpen(true)}
+              title="Configure Threat Intel API Keys (VirusTotal, Google Safe Browsing, AbuseIPDB, urlscan.io)"
+              className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-line-strong bg-surface-alt px-2.5 py-1.5 text-[11px] font-medium text-ink-muted transition hover:text-ink"
+            >
+              <KeyRound className="h-3.5 w-3.5" />
+              <span className="hidden md:inline">API Keys</span>
+            </button>
+
+            <button
+              type="button"
               onClick={() => setBackupModalOpen(true)}
               title="Scheduled Audits & Encrypted Backup"
               aria-label="Scheduled Audits and Encrypted Backup"
@@ -2617,6 +2632,20 @@ export function App() {
                               {report.health.grade}
                             </span>
                           )}
+                        </button>
+                        )}
+                        {isTabVisible(tabPrefs, "reputation", activeTab) && (
+                        <button
+                          type="button"
+                          onClick={() => setActiveTab("reputation")}
+                          className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition ${
+                            activeTab === "reputation"
+                              ? "bg-sky-500/15 text-sky-700 ring-1 ring-sky-500/30 dark:text-sky-300"
+                              : "text-ink-muted hover:bg-surface-alt hover:text-ink"
+                          }`}
+                        >
+                          <ShieldAlert className="h-3.5 w-3.5" />
+                          Reputation
                         </button>
                         )}
                         {isTabVisible(tabPrefs, "subdomains", activeTab) && (
@@ -3250,6 +3279,14 @@ export function App() {
                         </div>
                       ))}
 
+                    {activeTab === "reputation" && (
+                      <ReputationPanel
+                        report={report}
+                        onDeepScanIp={handleDeepScanIp}
+                        onNotify={notify}
+                      />
+                    )}
+
                     {activeTab === "subdomains" &&
                       (report.subdomains ? (
                         <SubdomainsPanel
@@ -3518,6 +3555,13 @@ export function App() {
       {webhooksModalOpen && (
         <WebhooksModal
           onClose={() => setWebhooksModalOpen(false)}
+          onNotify={notify}
+        />
+      )}
+
+      {threatKeysModalOpen && (
+        <ThreatIntelSettingsModal
+          onClose={() => setThreatKeysModalOpen(false)}
           onNotify={notify}
         />
       )}

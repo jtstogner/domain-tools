@@ -175,7 +175,12 @@ pub fn run() {
             commands::domain_notes_delete,
             commands::notification_permission_state,
             commands::notification_request_permission,
-            commands::send_system_notification
+            commands::send_system_notification,
+            commands::check_domain_reputation,
+            commands::threat_intel_list_keys,
+            commands::threat_intel_save_key,
+            commands::threat_intel_delete_key,
+            commands::threat_intel_test_key
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

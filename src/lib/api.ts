@@ -17,6 +17,7 @@ import type {
   DnsTraceReport,
   DomainNoteInput,
   DomainNoteRecord,
+  DomainReputationReport,
   EmailDeliverabilityAudit,
   GeoDnsReport,
   HttpWorkbenchReport,
@@ -42,6 +43,8 @@ import type {
   SmtpDeliverabilityReport,
   StagingComparisonReport,
   StandaloneDnsblReport,
+  ThreatIntelKeySummary,
+  ThreatIntelKeyTestResult,
   TldAvailabilityReport,
   TlsDeepAuditReport,
   TlsReport,
@@ -534,6 +537,48 @@ export async function domainNotesSave(
 
 export async function domainNotesDelete(domain: string): Promise<void> {
   return invoke<void>("domain_notes_delete", { domain });
+}
+
+export async function checkDomainReputation(
+  domain: string,
+  domainAgeDays?: number | null,
+  forceRefreshFeeds = false,
+): Promise<DomainReputationReport> {
+  return invoke<DomainReputationReport>("check_domain_reputation", {
+    domain,
+    domainAgeDays: domainAgeDays ?? null,
+    forceRefreshFeeds,
+  });
+}
+
+export async function threatIntelListKeys(): Promise<ThreatIntelKeySummary[]> {
+  return invoke<ThreatIntelKeySummary[]>("threat_intel_list_keys");
+}
+
+export async function threatIntelSaveKey(
+  provider: string,
+  label: string,
+  apiKey: string,
+): Promise<ThreatIntelKeySummary> {
+  return invoke<ThreatIntelKeySummary>("threat_intel_save_key", {
+    provider,
+    label,
+    apiKey,
+  });
+}
+
+export async function threatIntelDeleteKey(provider: string): Promise<void> {
+  return invoke<void>("threat_intel_delete_key", { provider });
+}
+
+export async function threatIntelTestKey(
+  provider: string,
+  apiKeyOverride?: string | null,
+): Promise<ThreatIntelKeyTestResult> {
+  return invoke<ThreatIntelKeyTestResult>("threat_intel_test_key", {
+    provider,
+    apiKeyOverride: apiKeyOverride?.trim() || null,
+  });
 }
 
 export async function saveExport(

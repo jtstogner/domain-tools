@@ -1790,3 +1790,124 @@ export interface DomainNoteInput {
 export interface DomainNoteRecord extends DomainNoteInput {
   updated_at: string;
 }
+
+export interface ThreatIntelKeySummary {
+  provider: string;
+  label: string;
+  has_key: boolean;
+  key_hint: string | null;
+  updated_at: string;
+}
+
+export interface ThreatIntelKeyTestResult {
+  provider: string;
+  ok: boolean;
+  message: string;
+  latency_ms: number;
+}
+
+export interface ProtectiveDnsVerdict {
+  resolver: string;
+  resolver_ip: string;
+  status: "clean" | "blocked" | "error";
+  returned_ips: string[];
+  detail: string;
+  latency_ms: number;
+}
+
+export interface ThreatFeedMatch {
+  feed: string;
+  status: "clean" | "listed" | "unavailable";
+  matched_entries: string[];
+  cached_entries: number;
+  feed_updated_at: string | null;
+  detail: string;
+}
+
+export interface VirusTotalSummary {
+  configured: boolean;
+  status:
+    | "clean"
+    | "suspicious"
+    | "malicious"
+    | "not_found"
+    | "unconfigured"
+    | "error";
+  malicious: number;
+  suspicious: number;
+  harmless: number;
+  undetected: number;
+  reputation: number | null;
+  categories: string[];
+  flagging_vendors: string[];
+  portal_url: string;
+  error: string | null;
+}
+
+export interface GoogleSafeBrowsingSummary {
+  configured: boolean;
+  status: "clean" | "malicious" | "unconfigured" | "error";
+  threats: string[];
+  matched_urls: string[];
+  error: string | null;
+}
+
+export interface AbuseIpDbEntry {
+  ip: string;
+  abuse_confidence_score: number;
+  total_reports: number;
+  distinct_users: number;
+  country_code: string | null;
+  isp: string | null;
+  usage_type: string | null;
+  is_tor: boolean;
+  last_reported_at: string | null;
+  error: string | null;
+}
+
+export interface AbuseIpDbSummary {
+  configured: boolean;
+  status: "clean" | "caution" | "malicious" | "unconfigured" | "error";
+  max_confidence_score: number;
+  entries: AbuseIpDbEntry[];
+  error: string | null;
+}
+
+export interface UrlscanSummary {
+  configured: boolean;
+  status: "clean" | "malicious" | "no_scans" | "error";
+  total_scans: number;
+  malicious_scans: number;
+  tags: string[];
+  recent_result_urls: string[];
+  portal_url: string;
+  error: string | null;
+}
+
+export interface ReputationSignal {
+  severity: "critical" | "high" | "medium" | "low" | "info";
+  source: string;
+  title: string;
+  detail: string;
+  score_delta: number;
+}
+
+export interface DomainReputationReport {
+  domain: string;
+  checked_at: string;
+  score: number;
+  grade: string;
+  verdict: "Clean" | "Caution" | "Suspicious" | "Malicious";
+  risk_level: "low" | "medium" | "high" | "critical";
+  protective_dns: ProtectiveDnsVerdict[];
+  threat_feeds: ThreatFeedMatch[];
+  virustotal: VirusTotalSummary;
+  google_safebrowsing: GoogleSafeBrowsingSummary;
+  abuseipdb: AbuseIpDbSummary;
+  urlscan: UrlscanSummary;
+  signals: ReputationSignal[];
+  resolved_ips: string[];
+  domain_age_days: number | null;
+  is_punycode: boolean;
+  latency_ms: number;
+}

@@ -12,6 +12,7 @@ export const ALL_INSPECTOR_TABS: InspectorTabMeta[] = [
   { id: "network", label: "Network & Map" },
   { id: "redirects", label: "Redirects" },
   { id: "health", label: "Health" },
+  { id: "reputation", label: "Reputation" },
   { id: "subdomains", label: "Subdomains" },
   { id: "typosquat", label: "Lookalikes" },
   { id: "ports", label: "Ports" },
@@ -52,6 +53,7 @@ export const TAB_PRESETS: {
     visibleTabs: [
       "records",
       "health",
+      "reputation",
       "website",
       "seo",
       "performance",
@@ -76,6 +78,7 @@ export const TAB_PRESETS: {
       "network",
       "redirects",
       "health",
+      "reputation",
       "subdomains",
       "typosquat",
       "ports",

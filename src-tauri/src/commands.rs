@@ -13,13 +13,13 @@ use crate::dns;
 use crate::models::{
     AuditSnapshotInput, AuditSnapshotRecord, AuthoritativeAuditReport, BulkDomainResult, BulkIpScanReport, ChangeLedgerEntry,
     ChangeLedgerInput, CtHistoryReport, DmarcArchiveInput, DmarcArchiveRecord, DnsOnlyResult,
-    DnsQueryReport, DnsTraceReport, DomainNoteInput, DomainNoteRecord, EmailDeliverabilityAudit,
+    DnsQueryReport, DnsTraceReport, DomainNoteInput, DomainNoteRecord, DomainReputationReport, EmailDeliverabilityAudit,
     GeoDnsReport, HttpWorkbenchReport, HttpWorkbenchRequest, IpDeepScanReport, LinkCrawlReport,
     LocalHostsSplitDnsReport, MonitorProbeRequest, MonitorProbeResult, PemDecodeReport,
     PerfHistoryPoint, PerformanceAuditReport, PortScanReport, ProviderCredentialSummary,
     ProviderZoneReport, PublicIpInfo, QueryRequest, RedirectReport, RobotsFetchResult,
     SecurityReport, SeoAuditReport, SiteComplianceReport, SmtpDeliverabilityReport,
-    StagingComparisonReport, StandaloneDnsblReport, TldAvailabilityReport, TlsDeepAuditReport,
+    StagingComparisonReport, StandaloneDnsblReport, ThreatIntelKeySummary, ThreatIntelKeyTestResult, TldAvailabilityReport, TlsDeepAuditReport,
     TlsReport, TracerouteReport, TyposquatReport, UptimeHistoryReport, WebhookDispatchResult,
     WebhookEndpoint, WebhookEndpointInput, WellKnownPolicyReport,
 };
@@ -923,4 +923,54 @@ pub async fn send_system_notification(
         .show()
         .map_err(|e| format!("Failed displaying system notification: {e}"))?;
     Ok(true)
+}
+
+#[tauri::command]
+pub async fn check_domain_reputation(
+    state: State<'_, AnalyticsState>,
+    domain: String,
+    domain_age_days: Option<i64>,
+    force_refresh_feeds: Option<bool>,
+) -> Result<DomainReputationReport, String> {
+    dns::reputation::check_domain_reputation(
+        &state.db,
+        &domain,
+        domain_age_days,
+        force_refresh_feeds.unwrap_or(false),
+    )
+    .await
+}
+
+#[tauri::command]
+pub async fn threat_intel_list_keys(
+    state: State<'_, AnalyticsState>,
+) -> Result<Vec<ThreatIntelKeySummary>, String> {
+    state.db.list_threat_intel_keys()
+}
+
+#[tauri::command]
+pub async fn threat_intel_save_key(
+    state: State<'_, AnalyticsState>,
+    provider: String,
+    label: String,
+    api_key: String,
+) -> Result<ThreatIntelKeySummary, String> {
+    state.db.save_threat_intel_key(&provider, &label, &api_key)
+}
+
+#[tauri::command]
+pub async fn threat_intel_delete_key(
+    state: State<'_, AnalyticsState>,
+    provider: String,
+) -> Result<(), String> {
+    state.db.delete_threat_intel_key(&provider)
+}
+
+#[tauri::command]
+pub async fn threat_intel_test_key(
+    state: State<'_, AnalyticsState>,
+    provider: String,
+    api_key_override: Option<String>,
+) -> Result<ThreatIntelKeyTestResult, String> {
+    dns::reputation::test_threat_intel_key(&state.db, &provider, api_key_override.as_deref()).await
 }

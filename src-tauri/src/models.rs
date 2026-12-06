@@ -1970,3 +1970,138 @@ pub struct DomainNoteRecord {
     pub notes: String,
     pub updated_at: String,
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ThreatIntelKeySummary {
+    pub provider: String,
+    pub label: String,
+    pub has_key: bool,
+    pub key_hint: Option<String>,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ThreatIntelKeyTestResult {
+    pub provider: String,
+    pub ok: bool,
+    pub message: String,
+    pub latency_ms: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ProtectiveDnsVerdict {
+    pub resolver: String,
+    pub resolver_ip: String,
+    /// "clean" | "blocked" | "error"
+    pub status: String,
+    pub returned_ips: Vec<String>,
+    pub detail: String,
+    pub latency_ms: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ThreatFeedMatch {
+    pub feed: String,
+    /// "clean" | "listed" | "unavailable"
+    pub status: String,
+    pub matched_entries: Vec<String>,
+    pub cached_entries: usize,
+    pub feed_updated_at: Option<String>,
+    pub detail: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct VirusTotalSummary {
+    pub configured: bool,
+    /// "clean" | "suspicious" | "malicious" | "not_found" | "unconfigured" | "error"
+    pub status: String,
+    pub malicious: u32,
+    pub suspicious: u32,
+    pub harmless: u32,
+    pub undetected: u32,
+    pub reputation: Option<i64>,
+    pub categories: Vec<String>,
+    pub flagging_vendors: Vec<String>,
+    pub portal_url: String,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GoogleSafeBrowsingSummary {
+    pub configured: bool,
+    /// "clean" | "malicious" | "unconfigured" | "error"
+    pub status: String,
+    pub threats: Vec<String>,
+    pub matched_urls: Vec<String>,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AbuseIpDbEntry {
+    pub ip: String,
+    pub abuse_confidence_score: u32,
+    pub total_reports: u32,
+    pub distinct_users: u32,
+    pub country_code: Option<String>,
+    pub isp: Option<String>,
+    pub usage_type: Option<String>,
+    pub is_tor: bool,
+    pub last_reported_at: Option<String>,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AbuseIpDbSummary {
+    pub configured: bool,
+    /// "clean" | "caution" | "malicious" | "unconfigured" | "error"
+    pub status: String,
+    pub max_confidence_score: u32,
+    pub entries: Vec<AbuseIpDbEntry>,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UrlscanSummary {
+    pub configured: bool,
+    /// "clean" | "malicious" | "no_scans" | "error"
+    pub status: String,
+    pub total_scans: usize,
+    pub malicious_scans: usize,
+    pub tags: Vec<String>,
+    pub recent_result_urls: Vec<String>,
+    pub portal_url: String,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ReputationSignal {
+    /// "critical" | "high" | "medium" | "low" | "info"
+    pub severity: String,
+    pub source: String,
+    pub title: String,
+    pub detail: String,
+    pub score_delta: i32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DomainReputationReport {
+    pub domain: String,
+    pub checked_at: String,
+    pub score: u8,
+    pub grade: String,
+    /// "Clean" | "Caution" | "Suspicious" | "Malicious"
+    pub verdict: String,
+    /// "low" | "medium" | "high" | "critical"
+    pub risk_level: String,
+    pub protective_dns: Vec<ProtectiveDnsVerdict>,
+    pub threat_feeds: Vec<ThreatFeedMatch>,
+    pub virustotal: VirusTotalSummary,
+    pub google_safebrowsing: GoogleSafeBrowsingSummary,
+    pub abuseipdb: AbuseIpDbSummary,
+    pub urlscan: UrlscanSummary,
+    pub signals: Vec<ReputationSignal>,
+    pub resolved_ips: Vec<String>,
+    pub domain_age_days: Option<i64>,
+    pub is_punycode: bool,
+    pub latency_ms: u64,
+}

@@ -16,7 +16,8 @@ use super::models::{
 };
 use crate::models::{
     ChangeLedgerEntry, ChangeLedgerInput, DomainNoteInput, DomainNoteRecord, MonitorProbeResult,
-    UptimeHistoryReport, UptimeIncident, UptimeSampleRecord, WebhookEndpoint, WebhookEndpointInput,
+    ThreatIntelKeySummary, UptimeHistoryReport, UptimeIncident, UptimeSampleRecord, WebhookEndpoint,
+    WebhookEndpointInput,
 };
 
 pub struct AnalyticsDb {
@@ -327,6 +328,20 @@ impl AnalyticsDb {
                 tags_json TEXT NOT NULL DEFAULT '[]',
                 notes TEXT NOT NULL DEFAULT '',
                 updated_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS threat_intel_keys (
+                provider TEXT PRIMARY KEY,
+                label TEXT NOT NULL,
+                api_key TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS threat_feed_cache (
+                feed_name TEXT PRIMARY KEY,
+                domains_text TEXT NOT NULL,
+                entry_count INTEGER NOT NULL DEFAULT 0,
+                fetched_at TEXT NOT NULL
             );
 
             CREATE INDEX IF NOT EXISTS idx_change_ledger_domain_date
@@ -2327,6 +2342,26 @@ impl AnalyticsDb {
             }
         }
 
+        let mut threat_intel_keys = Vec::new();
+        {
+            let mut stmt = conn
+                .prepare("SELECT provider, label, api_key, updated_at FROM threat_intel_keys ORDER BY provider ASC")
+                .map_err(|e| format!("Failed reading threat_intel_keys for backup: {e}"))?;
+            let rows = stmt
+                .query_map([], |row| {
+                    Ok(serde_json::json!({
+                        "provider": row.get::<_, String>(0)?,
+                        "label": row.get::<_, String>(1)?,
+                        "api_key": row.get::<_, String>(2)?,
+                        "updated_at": row.get::<_, String>(3)?,
+                    }))
+                })
+                .map_err(|e| format!("Failed mapping threat_intel_keys backup: {e}"))?;
+            for r in rows {
+                threat_intel_keys.push(r.map_err(|e| format!("Row error: {e}"))?);
+            }
+        }
+
         Ok(serde_json::json!({
             "ga_domains": ga_domains,
             "webhooks": webhooks,
@@ -2335,6 +2370,7 @@ impl AnalyticsDb {
             "provider_credentials": provider_credentials,
             "domain_notes": domain_notes,
             "change_ledger": change_ledger,
+            "threat_intel_keys": threat_intel_keys,
         }))
     }
 
@@ -2533,7 +2569,186 @@ impl AnalyticsDb {
             }
         }
 
+        if let Some(arr) = data.get("threat_intel_keys").and_then(|v| v.as_array()) {
+            for item in arr {
+                let Some(prov) = item.get("provider").and_then(|v| v.as_str()) else { continue };
+                let Some(key) = item.get("api_key").and_then(|v| v.as_str()) else { continue };
+                let clean_prov = prov.trim().to_ascii_lowercase();
+                if clean_prov.is_empty() || key.trim().is_empty() {
+                    continue;
+                }
+                let lbl = item
+                    .get("label")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or(&clean_prov);
+                let upd = item
+                    .get("updated_at")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or(&now);
+                conn.execute(
+                    "INSERT INTO threat_intel_keys (provider, label, api_key, updated_at)
+                     VALUES (?1, ?2, ?3, ?4)
+                     ON CONFLICT(provider) DO UPDATE SET
+                       label = excluded.label,
+                       api_key = excluded.api_key,
+                       updated_at = excluded.updated_at",
+                    params![clean_prov, lbl, key.trim(), upd],
+                )
+                .map_err(|e| format!("Failed restoring threat_intel_key '{clean_prov}': {e}"))?;
+                count += 1;
+            }
+        }
+
         Ok(count)
+    }
+
+    fn normalize_threat_provider(raw: &str) -> Result<String, String> {
+        let p = raw.trim().to_ascii_lowercase();
+        match p.as_str() {
+            "virustotal" | "google_safebrowsing" | "abuseipdb" | "urlscan" => Ok(p),
+            other => Err(format!(
+                "Unsupported threat intel provider '{other}'. Expected virustotal, google_safebrowsing, abuseipdb, or urlscan."
+            )),
+        }
+    }
+
+    fn mask_key_hint(key: &str) -> Option<String> {
+        let trimmed = key.trim();
+        let len = trimmed.chars().count();
+        if len == 0 {
+            return None;
+        }
+        if len <= 4 {
+            return Some("••••".to_string());
+        }
+        let suffix: String = trimmed.chars().skip(len - 4).collect();
+        Some(format!("••••{suffix}"))
+    }
+
+    pub fn save_threat_intel_key(
+        &self,
+        provider: &str,
+        label: &str,
+        api_key: &str,
+    ) -> Result<ThreatIntelKeySummary, String> {
+        let clean_prov = Self::normalize_threat_provider(provider)?;
+        let clean_key = api_key.trim();
+        if clean_key.is_empty() {
+            return Err("API key cannot be empty.".to_string());
+        }
+        let clean_label = if label.trim().is_empty() {
+            clean_prov.clone()
+        } else {
+            label.trim().to_string()
+        };
+        let now = Utc::now().to_rfc3339();
+        let conn = self.lock_conn()?;
+        conn.execute(
+            "INSERT INTO threat_intel_keys (provider, label, api_key, updated_at)
+             VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT(provider) DO UPDATE SET
+               label = excluded.label,
+               api_key = excluded.api_key,
+               updated_at = excluded.updated_at",
+            params![clean_prov, clean_label, clean_key, now],
+        )
+        .map_err(|e| format!("Failed saving threat intel key '{clean_prov}': {e}"))?;
+
+        Ok(ThreatIntelKeySummary {
+            provider: clean_prov,
+            label: clean_label,
+            has_key: true,
+            key_hint: Self::mask_key_hint(clean_key),
+            updated_at: now,
+        })
+    }
+
+    pub fn list_threat_intel_keys(&self) -> Result<Vec<ThreatIntelKeySummary>, String> {
+        let conn = self.lock_conn()?;
+        let mut stmt = conn
+            .prepare("SELECT provider, label, api_key, updated_at FROM threat_intel_keys ORDER BY provider ASC")
+            .map_err(|e| format!("Failed preparing threat_intel_keys query: {e}"))?;
+        let rows = stmt
+            .query_map([], |row| {
+                let key: String = row.get(2)?;
+                Ok(ThreatIntelKeySummary {
+                    provider: row.get(0)?,
+                    label: row.get(1)?,
+                    has_key: !key.trim().is_empty(),
+                    key_hint: Self::mask_key_hint(&key),
+                    updated_at: row.get(3)?,
+                })
+            })
+            .map_err(|e| format!("Failed mapping threat_intel_keys: {e}"))?;
+        let mut out = Vec::new();
+        for r in rows {
+            out.push(r.map_err(|e| format!("Row read error: {e}"))?);
+        }
+        Ok(out)
+    }
+
+    pub fn get_threat_intel_key_secret(&self, provider: &str) -> Result<Option<String>, String> {
+        let clean_prov = Self::normalize_threat_provider(provider)?;
+        let conn = self.lock_conn()?;
+        conn.query_row(
+            "SELECT api_key FROM threat_intel_keys WHERE provider = ?1",
+            params![clean_prov],
+            |row| row.get::<_, String>(0),
+        )
+        .optional()
+        .map_err(|e| format!("Failed reading threat intel key '{clean_prov}': {e}"))
+    }
+
+    pub fn delete_threat_intel_key(&self, provider: &str) -> Result<(), String> {
+        let clean_prov = Self::normalize_threat_provider(provider)?;
+        let conn = self.lock_conn()?;
+        conn.execute(
+            "DELETE FROM threat_intel_keys WHERE provider = ?1",
+            params![clean_prov],
+        )
+        .map_err(|e| format!("Failed deleting threat intel key '{clean_prov}': {e}"))?;
+        Ok(())
+    }
+
+    pub fn get_threat_feed_cache(
+        &self,
+        feed_name: &str,
+    ) -> Result<Option<(String, usize, String)>, String> {
+        let conn = self.lock_conn()?;
+        conn.query_row(
+            "SELECT domains_text, entry_count, fetched_at FROM threat_feed_cache WHERE feed_name = ?1",
+            params![feed_name.trim()],
+            |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, i64>(1)? as usize,
+                    row.get::<_, String>(2)?,
+                ))
+            },
+        )
+        .optional()
+        .map_err(|e| format!("Failed reading cached threat feed '{feed_name}': {e}"))
+    }
+
+    pub fn save_threat_feed_cache(
+        &self,
+        feed_name: &str,
+        domains_text: &str,
+        entry_count: usize,
+    ) -> Result<String, String> {
+        let now = Utc::now().to_rfc3339();
+        let conn = self.lock_conn()?;
+        conn.execute(
+            "INSERT INTO threat_feed_cache (feed_name, domains_text, entry_count, fetched_at)
+             VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT(feed_name) DO UPDATE SET
+               domains_text = excluded.domains_text,
+               entry_count = excluded.entry_count,
+               fetched_at = excluded.fetched_at",
+            params![feed_name.trim(), domains_text, entry_count as i64, now],
+        )
+        .map_err(|e| format!("Failed caching threat feed '{feed_name}': {e}"))?;
+        Ok(now)
     }
 
     pub fn record_change_ledger_events(
@@ -3172,5 +3387,44 @@ mod tests {
         assert_eq!(note_after.owner, "Ops Team");
         assert_eq!(note_after.tags, vec!["prod".to_string(), "tier1".to_string()]);
         assert_eq!(db.list_change_ledger(None, None, 50).unwrap().len(), 2);
+    }
+
+    #[test]
+    fn test_threat_intel_keys_and_feed_cache_backup_roundtrip() {
+        let db = AnalyticsDb::open_in_memory().unwrap();
+        let saved = db
+            .save_threat_intel_key("VirusTotal", "Work VT Key", "vt-secret-12345678")
+            .unwrap();
+        assert_eq!(saved.provider, "virustotal");
+        assert_eq!(saved.key_hint.as_deref(), Some("••••5678"));
+        assert!(saved.has_key);
+
+        let list = db.list_threat_intel_keys().unwrap();
+        assert_eq!(list.len(), 1);
+        assert_eq!(
+            db.get_threat_intel_key_secret("virustotal").unwrap().as_deref(),
+            Some("vt-secret-12345678")
+        );
+
+        let ts = db
+            .save_threat_feed_cache("openphish", "evil.example\nphish.test", 2)
+            .unwrap();
+        assert!(!ts.is_empty());
+        let cached = db.get_threat_feed_cache("openphish").unwrap().unwrap();
+        assert_eq!(cached.1, 2);
+
+        let backup = db.export_backup_tables().unwrap();
+        assert_eq!(backup["threat_intel_keys"].as_array().unwrap().len(), 1);
+
+        db.delete_threat_intel_key("virustotal").unwrap();
+        assert!(db.list_threat_intel_keys().unwrap().is_empty());
+
+        let restored = db.import_backup_tables(&backup).unwrap();
+        assert!(restored >= 1);
+        assert_eq!(db.list_threat_intel_keys().unwrap().len(), 1);
+        assert_eq!(
+            db.get_threat_intel_key_secret("virustotal").unwrap().as_deref(),
+            Some("vt-secret-12345678")
+        );
     }
 }

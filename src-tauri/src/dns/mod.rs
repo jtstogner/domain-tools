@@ -15,6 +15,7 @@ pub mod perf;
 pub mod ports;
 pub mod provider_sync;
 pub mod redirects;
+pub mod reputation;
 pub mod robots;
 pub mod security;
 pub mod seo;
