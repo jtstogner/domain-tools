@@ -8,7 +8,13 @@ import {
   X,
 } from "lucide-react";
 import { type ChangeEvent, useEffect, useMemo, useRef, useState } from "react";
-import { inspectSeo, saveExport } from "../lib/api";
+import {
+  checkDomainReputation,
+  computeDomainAgeDays,
+  inspectSeo,
+  saveExport,
+  threatIntelListKeys,
+} from "../lib/api";
 import {
   type ClientReportBranding,
   computeSocialMediaScore,
@@ -18,6 +24,7 @@ import {
 } from "../lib/export";
 import type {
   DnsQueryReport,
+  DomainReputationReport,
   LinkCrawlReport,
   PerformanceAuditReport,
   SeoAuditReport,
@@ -30,7 +37,9 @@ interface ClientReportModalProps {
   perfReport?: PerformanceAuditReport | null;
   complianceReport?: SiteComplianceReport | null;
   crawlReport?: LinkCrawlReport | null;
+  reputationReport?: DomainReputationReport | null;
   onSeoLoaded?: (seo: SeoAuditReport) => void;
+  onReputationLoaded?: (rep: DomainReputationReport) => void;
   onClose: () => void;
   onNotify: (msg: string) => void;
 }
@@ -41,7 +50,9 @@ export function ClientReportModal({
   perfReport,
   complianceReport,
   crawlReport,
+  reputationReport,
   onSeoLoaded,
+  onReputationLoaded,
   onClose,
   onNotify,
 }: ClientReportModalProps) {
@@ -51,7 +62,14 @@ export function ClientReportModal({
     seoReport ?? null,
   );
   const [loadingSeo, setLoadingSeo] = useState(false);
+  const [liveReputation, setLiveReputation] =
+    useState<DomainReputationReport | null>(reputationReport ?? null);
+  const [loadingReputation, setLoadingReputation] = useState(false);
+  const [configuredKeyCount, setConfiguredKeyCount] = useState(0);
   const fetchedDomainRef = useRef<string | null>(seoReport ? report.domain : null);
+  const repFetchedDomainRef = useRef<string | null>(
+    reputationReport ? report.domain : null,
+  );
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const logoInputRef = useRef<HTMLInputElement>(null);
 
@@ -61,6 +79,61 @@ export function ClientReportModal({
       fetchedDomainRef.current = report.domain;
     }
   }, [seoReport, report.domain]);
+
+  useEffect(() => {
+    if (reputationReport) {
+      setLiveReputation(reputationReport);
+      repFetchedDomainRef.current = report.domain;
+    } else {
+      setLiveReputation(null);
+      repFetchedDomainRef.current = null;
+    }
+  }, [reputationReport, report.domain]);
+
+  const fetchReputationNow = async () => {
+    if (!report.domain || loadingReputation) return;
+    setLoadingReputation(true);
+    try {
+      const res = await checkDomainReputation(
+        report.domain,
+        computeDomainAgeDays(report.whois?.created_date),
+        false,
+      );
+      setLiveReputation(res);
+      repFetchedDomainRef.current = report.domain;
+      onReputationLoaded?.(res);
+    } catch {
+      // Non-fatal in report modal
+    } finally {
+      setLoadingReputation(false);
+    }
+  };
+
+  useEffect(() => {
+    let active = true;
+    threatIntelListKeys()
+      .then((keys) => {
+        if (!active) return;
+        const count = keys.filter((k) => k.has_key).length;
+        setConfiguredKeyCount(count);
+        if (
+          count > 0 &&
+          !reputationReport &&
+          report.domain &&
+          repFetchedDomainRef.current !== report.domain
+        ) {
+          repFetchedDomainRef.current = report.domain;
+          void fetchReputationNow();
+        }
+      })
+      .catch(() => {
+        if (active) setConfiguredKeyCount(0);
+      });
+    return () => {
+      active = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [report.domain, reputationReport]);
 
   const fetchSeoNow = async () => {
     if (!report.domain || loadingSeo) return;
@@ -111,8 +184,17 @@ export function ClientReportModal({
         perfReport,
         complianceReport,
         crawlReport,
+        liveReputation,
       ),
-    [report, branding, liveSeo, perfReport, complianceReport, crawlReport],
+    [
+      report,
+      branding,
+      liveSeo,
+      perfReport,
+      complianceReport,
+      crawlReport,
+      liveReputation,
+    ],
   );
 
   const handleLogoUpload = (e: ChangeEvent<HTMLInputElement>) => {
@@ -349,6 +431,38 @@ export function ClientReportModal({
               </div>
             </div>
 
+            <div className="rounded-lg border border-line bg-surface-alt/60 p-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <div className="font-medium text-ink">
+                    Domain Reputation &amp; Threat Intel
+                  </div>
+                  <div className="text-[11px] text-ink-muted">
+                    {loadingReputation
+                      ? "Scanning protective DNS & threat intel..."
+                      : liveReputation
+                        ? `${liveReputation.grade} (${liveReputation.score}/100) · ${liveReputation.verdict}`
+                        : configuredKeyCount > 0
+                          ? `${configuredKeyCount} BYOK key${configuredKeyCount === 1 ? "" : "s"} configured`
+                          : "Not scanned yet (zero-key checks available)"}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  disabled={loadingReputation}
+                  onClick={() => void fetchReputationNow()}
+                  className="inline-flex items-center gap-1 rounded-md border border-line-strong bg-surface px-2 py-1 text-[11px] font-medium text-ink-secondary hover:text-ink disabled:opacity-60"
+                >
+                  {loadingReputation ? (
+                    <Loader2 className="h-3 w-3 animate-spin" />
+                  ) : (
+                    <RefreshCw className="h-3 w-3" />
+                  )}
+                  {liveReputation ? "Refresh" : "Scan"}
+                </button>
+              </div>
+            </div>
+
             <div className="space-y-1.5 border-t border-line pt-3">
               <div className="font-medium text-ink-secondary">
                 Included Sections
@@ -358,6 +472,7 @@ export function ClientReportModal({
                   ["includeHealthBreakdown", "All Health Metrics & Checks"],
                   ["includePorts", "Open Ports & Attack Surface"],
                   ["includeSecurity", "Email Auth & Security"],
+                  ["includeReputation", "Domain Reputation & Threat Intel"],
                   ["includeTls", "SSL/TLS & Network"],
                   ["includeSeo", "Social Media & SEO Scoring"],
                   ["includePerformance", "Performance (if audited)"],

@@ -18,13 +18,18 @@ import {
   XCircle,
 } from "lucide-react";
 import { useMemo, useState } from "react";
-import { copyToClipboard, saveExport } from "../lib/api";
+import {
+  copyToClipboard,
+  fetchReputationIfConfigured,
+  saveExport,
+} from "../lib/api";
 import { detectDnsProvider } from "../lib/dnsIacExport";
 import { formatAsAuditHtml, formatAsAuditMarkdown } from "../lib/export";
 import type {
   BlacklistEntry,
   DnsQueryReport,
   DomainHealthReport,
+  DomainReputationReport,
   HealthCheckItem,
   PerformanceAuditReport,
   SeoAuditReport,
@@ -203,6 +208,8 @@ interface DomainHealthPanelProps {
   seoReport?: SeoAuditReport | null;
   perfReport?: PerformanceAuditReport | null;
   complianceReport?: SiteComplianceReport | null;
+  reputationReport?: DomainReputationReport | null;
+  onReputationLoaded?: (rep: DomainReputationReport) => void;
   onOpenTicketExport?: () => void;
   onNotify: (msg: string) => void;
 }
@@ -213,6 +220,8 @@ export function DomainHealthPanel({
   seoReport,
   perfReport,
   complianceReport,
+  reputationReport,
+  onReputationLoaded,
   onOpenTicketExport,
   onNotify,
 }: DomainHealthPanelProps) {
@@ -260,10 +269,18 @@ export function DomainHealthPanel({
   };
 
   const handleExportAudit = async (kind: "md" | "html") => {
+    let rep = reputationReport ?? null;
+    if (!rep) {
+      rep = await fetchReputationIfConfigured(
+        report.domain,
+        report.whois?.created_date,
+      );
+      if (rep) onReputationLoaded?.(rep);
+    }
     const content =
       kind === "md"
-        ? formatAsAuditMarkdown(report, seoReport, perfReport)
-        : formatAsAuditHtml(report, seoReport, perfReport);
+        ? formatAsAuditMarkdown(report, seoReport, perfReport, rep)
+        : formatAsAuditHtml(report, seoReport, perfReport, rep);
     const filename = `${report.domain}-audit.${kind}`;
     try {
       const saved = await saveExport(filename, kind, content);

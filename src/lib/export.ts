@@ -2,6 +2,7 @@ import type {
   AuditSnapshotRecord,
   BulkDomainResult,
   DnsQueryReport,
+  DomainReputationReport,
   HealthCheckItem,
   IpDeepScanReport,
   LinkCrawlReport,
@@ -333,7 +334,9 @@ export function classifySuggestionRole(category: string): SuggestionOwnerRole {
     c.includes("privacy") ||
     c.includes("sri") ||
     c.includes("csp") ||
-    c.includes("network")
+    c.includes("network") ||
+    c.includes("reputation") ||
+    c.includes("threat")
   ) {
     return "Security / Infra";
   }
@@ -360,6 +363,7 @@ export function buildImprovementSuggestions(
   perfReport?: PerformanceAuditReport | null,
   complianceReport?: SiteComplianceReport | null,
   crawlReport?: LinkCrawlReport | null,
+  reputationReport?: DomainReputationReport | null,
 ): ReportSuggestionItem[] {
   const items: ReportSuggestionItem[] = [];
 
@@ -649,6 +653,29 @@ export function buildImprovementSuggestions(
     }
   }
 
+  if (reputationReport) {
+    for (const signal of reputationReport.signals) {
+      if (
+        signal.severity === "critical" ||
+        signal.severity === "high" ||
+        signal.severity === "medium"
+      ) {
+        items.push({
+          severity: signal.severity,
+          category: "Threat Reputation",
+          title: `[${signal.source}] ${signal.title}`,
+          detail: signal.detail,
+          why: "Malware, phishing, or IP abuse flags can trigger browser warnings, DNS sinkholing, email rejection, and loss of customer trust.",
+          steps: [
+            `Review the flagging report from ${signal.source} in Domain Inspector -> Reputation.`,
+            "Audit web roots, CMS plugins, DNS records, outbound redirects, and shared/hosting IP neighbors for compromise or abuse.",
+            "Remediate any malicious payloads or unauthorized records, then submit delisting / re-review requests to the flagging provider.",
+          ],
+        });
+      }
+    }
+  }
+
   return items
     .map((item) => ({
       ...item,
@@ -674,13 +701,21 @@ export function formatAsAuditMarkdown(
   report: DnsQueryReport,
   seoReport?: SeoAuditReport | null,
   perfReport?: PerformanceAuditReport | null,
+  reputationReport?: DomainReputationReport | null,
 ): string {
   const h = report.health;
   const openPorts = report.ports.ports.filter((p) => p.status === "open");
   const social =
     seoReport && !seoReport.error ? computeSocialMediaScore(seoReport) : null;
   const provider = detectDnsProvider(report);
-  const suggestions = buildImprovementSuggestions(report, seoReport, perfReport);
+  const suggestions = buildImprovementSuggestions(
+    report,
+    seoReport,
+    perfReport,
+    null,
+    null,
+    reputationReport,
+  );
 
   const lines: string[] = [
     `# Comprehensive Domain Health & Audit Report: \`${report.domain}\``,
@@ -689,6 +724,9 @@ export function formatAsAuditMarkdown(
     `- **Overall Domain Health:** **${h.grade}** (${h.score}/100) — \`${h.overall_status.toUpperCase()}\``,
     `- **Summary:** ${h.summary}`,
     `- **Spam / DNSBL Status:** \`${h.spam_status.toUpperCase()}\` (${h.blacklists_listed}/${h.blacklists_checked} listed)${h.checked_ips.length > 0 ? ` · Checked IPs: ${h.checked_ips.join(", ")}` : ""}`,
+    reputationReport
+      ? `- **Domain Reputation:** **${reputationReport.grade}** (${reputationReport.score}/100) — \`${reputationReport.verdict.toUpperCase()}\` (Risk: \`${reputationReport.risk_level.toUpperCase()}\`)`
+      : "",
     `- **Open Ports:** ${report.ports.open_count}/${report.ports.total_checked} open (${report.ports.closed_count} closed, ${report.ports.filtered_count} filtered) on \`${report.ports.target_ip ?? "N/A"}\``,
     social
       ? `- **Social Media Score:** **${social.grade}** (${social.score}/100 — Open Graph ${social.ogScore}/${social.ogMax}, X/Twitter ${social.twitterScore}/${social.twitterMax})`
@@ -758,6 +796,108 @@ export function formatAsAuditMarkdown(
     lines.push(`- **Canonical URL:** ${seoReport.canonical_url ?? "Not declared"}`);
     lines.push(`- **Sitemap:** ${seoReport.sitemap_found ? `${seoReport.sitemap_url_count} URLs (${seoReport.sitemap_url ?? "/sitemap.xml"})` : "Not found"}`);
     lines.push(`- **JSON-LD Schemas:** ${seoReport.json_ld_blocks.map((b) => b.schema_type ?? "Unknown").join(", ") || "None"}`);
+  }
+
+  if (reputationReport) {
+    const rep = reputationReport;
+    lines.push("");
+    lines.push(
+      `## Domain Reputation & Threat Intelligence (${rep.grade} · ${rep.score}/100 · ${rep.verdict})`,
+    );
+    lines.push("");
+    lines.push(
+      `- **Verdict / Risk Level:** \`${rep.verdict.toUpperCase()}\` (\`${rep.risk_level.toUpperCase()}\`) · **Domain Age:** ${rep.domain_age_days != null ? `${rep.domain_age_days} days` : "Unknown"} · **Punycode / IDN:** ${rep.is_punycode ? "Yes" : "No"}`,
+    );
+    lines.push(
+      `- **Resolved IPs:** ${rep.resolved_ips.length > 0 ? rep.resolved_ips.join(", ") : "None"}`,
+    );
+    lines.push("");
+    lines.push("### Protective DNS Resolvers");
+    lines.push("");
+    lines.push("| Resolver | Resolver IP | Status | Finding | Latency |");
+    lines.push("| --- | --- | --- | --- | ---: |");
+    for (const p of rep.protective_dns) {
+      lines.push(
+        `| ${p.resolver} | \`${p.resolver_ip}\` | \`${p.status.toUpperCase()}\` | ${p.detail.replace(/\|/g, "\\|")} | ${p.latency_ms}ms |`,
+      );
+    }
+    lines.push("");
+    lines.push("### Threat Feeds");
+    lines.push("");
+    lines.push("| Feed | Status | Matches / Cache | Detail |");
+    lines.push("| --- | --- | --- | --- |");
+    for (const f of rep.threat_feeds) {
+      const matchTxt =
+        f.matched_entries.length > 0
+          ? `${f.matched_entries.length} match(es) (${f.cached_entries} cached)`
+          : `0 (${f.cached_entries} cached)`;
+      lines.push(
+        `| ${f.feed} | \`${f.status.toUpperCase()}\` | ${matchTxt} | ${f.detail.replace(/\|/g, "\\|")} |`,
+      );
+    }
+    const byokRows: string[] = [];
+    if (rep.virustotal.configured) {
+      const vt = rep.virustotal;
+      const details = vt.error
+        ? `Error: ${vt.error}`
+        : `${vt.malicious} malicious / ${vt.suspicious} suspicious / ${vt.harmless} harmless${vt.reputation != null ? ` · Reputation ${vt.reputation}` : ""}${vt.flagging_vendors.length > 0 ? ` · Vendors: ${vt.flagging_vendors.slice(0, 6).join(", ")}` : ""}${vt.categories.length > 0 ? ` · Categories: ${vt.categories.slice(0, 5).join(", ")}` : ""}`;
+      byokRows.push(
+        `| VirusTotal v3 | \`${vt.status.toUpperCase()}\` | ${details.replace(/\|/g, "\\|")} |`,
+      );
+    }
+    if (rep.google_safebrowsing.configured) {
+      const gsb = rep.google_safebrowsing;
+      const details = gsb.error
+        ? `Error: ${gsb.error}`
+        : gsb.threats.length > 0
+          ? `Threats: ${gsb.threats.join(", ")}${gsb.matched_urls.length > 0 ? ` · URLs: ${gsb.matched_urls.slice(0, 4).join(", ")}` : ""}`
+          : "No threats reported";
+      byokRows.push(
+        `| Google Safe Browsing v4 | \`${gsb.status.toUpperCase()}\` | ${details.replace(/\|/g, "\\|")} |`,
+      );
+    }
+    if (rep.abuseipdb.configured) {
+      const ab = rep.abuseipdb;
+      const ipSummary = ab.entries
+        .map(
+          (e) =>
+            `${e.ip}: ${e.abuse_confidence_score}% (${e.total_reports} reports${e.isp ? `, ${e.isp}` : ""}${e.country_code ? `, ${e.country_code}` : ""}${e.is_tor ? ", Tor" : ""})`,
+        )
+        .join("; ");
+      const details = ab.error
+        ? `Error: ${ab.error}`
+        : `Max confidence ${ab.max_confidence_score}%${ipSummary ? ` · ${ipSummary}` : ""}`;
+      byokRows.push(
+        `| AbuseIPDB v2 | \`${ab.status.toUpperCase()}\` | ${details.replace(/\|/g, "\\|")} |`,
+      );
+    }
+    if (rep.urlscan.configured || rep.urlscan.total_scans > 0) {
+      const us = rep.urlscan;
+      const details = us.error
+        ? `Error: ${us.error}`
+        : `${us.malicious_scans} malicious / ${us.total_scans} total scans${us.tags.length > 0 ? ` · Tags: ${us.tags.slice(0, 6).join(", ")}` : ""}`;
+      byokRows.push(
+        `| urlscan.io | \`${us.status.toUpperCase()}\` | ${details.replace(/\|/g, "\\|")} |`,
+      );
+    }
+    if (byokRows.length > 0) {
+      lines.push("");
+      lines.push("### Configured Threat Intelligence Providers");
+      lines.push("");
+      lines.push("| Provider | Status | Summary |");
+      lines.push("| --- | --- | --- |");
+      lines.push(...byokRows);
+    }
+    if (rep.signals.length > 0) {
+      lines.push("");
+      lines.push(`### Reputation Signals (${rep.signals.length})`);
+      lines.push("");
+      for (const sig of rep.signals) {
+        lines.push(
+          `- **[${sig.severity.toUpperCase()}] ${sig.source} — ${sig.title}** (${sig.score_delta >= 0 ? `+${sig.score_delta}` : sig.score_delta} pts): ${sig.detail}`,
+        );
+      }
+    }
   }
 
   lines.push("");
@@ -838,10 +978,177 @@ function escapeHtml(text: string): string {
     .replace(/'/g, "&#39;");
 }
 
+function reputationStatusClass(
+  status: string,
+  prefix: "badge" | "pill",
+): string {
+  const s = status.toLowerCase();
+  if (s === "clean" || s === "ok" || s === "no_scans" || s === "not_found") {
+    return `${prefix} ${prefix}-pass`;
+  }
+  if (
+    s === "malicious" ||
+    s === "suspicious" ||
+    s === "blocked" ||
+    s === "listed" ||
+    s === "critical" ||
+    s === "high"
+  ) {
+    return `${prefix} ${prefix}-fail`;
+  }
+  return `${prefix} ${prefix}-warn`;
+}
+
+function renderReputationHtmlSection(
+  rep: DomainReputationReport,
+  variant: "audit" | "client",
+): string {
+  const prefix = variant === "audit" ? "badge" : "pill";
+  const verdictClass = reputationStatusClass(rep.verdict, prefix);
+
+  const pdnsRows = rep.protective_dns
+    .map(
+      (p) => `<tr>
+        <td><strong>${escapeHtml(p.resolver)}</strong></td>
+        <td class="mono">${escapeHtml(p.resolver_ip)}</td>
+        <td><span class="${reputationStatusClass(p.status, prefix)}">${escapeHtml(p.status)}</span></td>
+        <td>${escapeHtml(p.detail)}</td>
+        <td class="mono">${p.latency_ms}ms</td>
+      </tr>`,
+    )
+    .join("\n");
+
+  const feedRows = rep.threat_feeds
+    .map((f) => {
+      const matches =
+        f.matched_entries.length > 0
+          ? `${f.matched_entries.length} match(es) (${f.cached_entries} cached): ${escapeHtml(f.matched_entries.slice(0, 3).join(", "))}`
+          : `0 matches (${f.cached_entries} cached)`;
+      return `<tr>
+        <td><strong>${escapeHtml(f.feed)}</strong></td>
+        <td><span class="${reputationStatusClass(f.status, prefix)}">${escapeHtml(f.status)}</span></td>
+        <td class="mono">${matches}</td>
+        <td>${escapeHtml(f.detail)}</td>
+      </tr>`;
+    })
+    .join("\n");
+
+  const providerRows: string[] = [];
+  if (rep.virustotal.configured) {
+    const vt = rep.virustotal;
+    const detail = vt.error
+      ? `Error: ${vt.error}`
+      : `${vt.malicious} malicious / ${vt.suspicious} suspicious / ${vt.harmless} harmless${vt.reputation != null ? ` · Reputation ${vt.reputation}` : ""}${vt.flagging_vendors.length > 0 ? ` · Vendors: ${vt.flagging_vendors.slice(0, 6).join(", ")}` : ""}${vt.categories.length > 0 ? ` · Categories: ${vt.categories.slice(0, 5).join(", ")}` : ""}`;
+    providerRows.push(`<tr>
+      <td><strong>VirusTotal v3</strong></td>
+      <td><span class="${reputationStatusClass(vt.status, prefix)}">${escapeHtml(vt.status)}</span></td>
+      <td>${escapeHtml(detail)}</td>
+    </tr>`);
+  }
+  if (rep.google_safebrowsing.configured) {
+    const gsb = rep.google_safebrowsing;
+    const detail = gsb.error
+      ? `Error: ${gsb.error}`
+      : gsb.threats.length > 0
+        ? `Threats: ${gsb.threats.join(", ")}${gsb.matched_urls.length > 0 ? ` · Matched URLs: ${gsb.matched_urls.slice(0, 4).join(", ")}` : ""}`
+        : "No threats reported";
+    providerRows.push(`<tr>
+      <td><strong>Google Safe Browsing v4</strong></td>
+      <td><span class="${reputationStatusClass(gsb.status, prefix)}">${escapeHtml(gsb.status)}</span></td>
+      <td>${escapeHtml(detail)}</td>
+    </tr>`);
+  }
+  if (rep.abuseipdb.configured) {
+    const ab = rep.abuseipdb;
+    const entryText = ab.entries
+      .map(
+        (e) =>
+          `${e.ip}: ${e.abuse_confidence_score}% (${e.total_reports} reports${e.isp ? `, ${e.isp}` : ""}${e.country_code ? `, ${e.country_code}` : ""}${e.is_tor ? ", Tor" : ""})`,
+      )
+      .join(" | ");
+    const detail = ab.error
+      ? `Error: ${ab.error}`
+      : `Max confidence ${ab.max_confidence_score}%${entryText ? ` · ${entryText}` : ""}`;
+    providerRows.push(`<tr>
+      <td><strong>AbuseIPDB v2</strong></td>
+      <td><span class="${reputationStatusClass(ab.status, prefix)}">${escapeHtml(ab.status)}</span></td>
+      <td>${escapeHtml(detail)}</td>
+    </tr>`);
+  }
+  if (rep.urlscan.configured || rep.urlscan.total_scans > 0) {
+    const us = rep.urlscan;
+    const detail = us.error
+      ? `Error: ${us.error}`
+      : `${us.malicious_scans} malicious / ${us.total_scans} total scans${us.tags.length > 0 ? ` · Tags: ${us.tags.slice(0, 6).join(", ")}` : ""}`;
+    providerRows.push(`<tr>
+      <td><strong>urlscan.io</strong></td>
+      <td><span class="${reputationStatusClass(us.status, prefix)}">${escapeHtml(us.status)}</span></td>
+      <td>${escapeHtml(detail)}</td>
+    </tr>`);
+  }
+
+  const providerTableHtml =
+    providerRows.length > 0
+      ? `<table style="margin-top:8px;">
+      <thead><tr><th>Threat Intel Provider</th><th>Status</th><th>Findings</th></tr></thead>
+      <tbody>${providerRows.join("\n")}</tbody>
+    </table>`
+      : "";
+
+  const signalsHtml =
+    rep.signals.length > 0
+      ? `<table style="margin-top:8px;">
+      <thead><tr><th>Severity</th><th>Source</th><th>Signal</th><th>Detail</th><th>Score Delta</th></tr></thead>
+      <tbody>
+        ${rep.signals
+          .map(
+            (sig) => `<tr>
+          <td><span class="${prefix} ${prefix}-${escapeHtml(sig.severity === "critical" || sig.severity === "high" ? "fail" : sig.severity === "medium" ? "warn" : "info")}">${escapeHtml(sig.severity)}</span></td>
+          <td>${escapeHtml(sig.source)}</td>
+          <td><strong>${escapeHtml(sig.title)}</strong></td>
+          <td>${escapeHtml(sig.detail)}</td>
+          <td class="mono">${sig.score_delta >= 0 ? `+${sig.score_delta}` : sig.score_delta}</td>
+        </tr>`,
+          )
+          .join("\n")}
+      </tbody>
+    </table>`
+      : "";
+
+  return `<h2>Domain Reputation &amp; Threat Intelligence (${escapeHtml(rep.grade)} · ${rep.score}/100 · ${escapeHtml(rep.verdict)})</h2>
+  <table>
+    <tbody>
+      <tr>
+        <th>Score &amp; Verdict</th>
+        <td><span class="${verdictClass}">${escapeHtml(rep.verdict)}</span> &nbsp;<strong>${escapeHtml(rep.grade)} (${rep.score}/100)</strong> · Risk Level: <strong>${escapeHtml(rep.risk_level.toUpperCase())}</strong></td>
+      </tr>
+      <tr>
+        <th>Domain Age &amp; IDN</th>
+        <td>Domain Age: <strong>${rep.domain_age_days != null ? `${rep.domain_age_days} days` : "Unknown"}</strong> · Punycode / IDN: <strong>${rep.is_punycode ? "Yes" : "No"}</strong></td>
+      </tr>
+      <tr>
+        <th>Resolved IPs</th>
+        <td class="mono">${escapeHtml(rep.resolved_ips.join(", ") || "None")}</td>
+      </tr>
+    </tbody>
+  </table>
+  <table style="margin-top:8px;">
+    <thead><tr><th>Protective DNS Resolver</th><th>IP</th><th>Status</th><th>Detail</th><th>Latency</th></tr></thead>
+    <tbody>${pdnsRows}</tbody>
+  </table>
+  <table style="margin-top:8px;">
+    <thead><tr><th>Threat Feed</th><th>Status</th><th>Matches / Cache</th><th>Detail</th></tr></thead>
+    <tbody>${feedRows}</tbody>
+  </table>
+  ${providerTableHtml}
+  ${signalsHtml}`;
+}
+
 export function formatAsAuditHtml(
   report: DnsQueryReport,
   seoReport?: SeoAuditReport | null,
   perfReport?: PerformanceAuditReport | null,
+  reputationReport?: DomainReputationReport | null,
 ): string {
   const h = report.health;
   const categories = summarizeCategories(h.checks);
@@ -849,7 +1156,14 @@ export function formatAsAuditHtml(
   const social =
     seoReport && !seoReport.error ? computeSocialMediaScore(seoReport) : null;
   const provider = detectDnsProvider(report);
-  const suggestions = buildImprovementSuggestions(report, seoReport, perfReport);
+  const suggestions = buildImprovementSuggestions(
+    report,
+    seoReport,
+    perfReport,
+    null,
+    null,
+    reputationReport,
+  );
   const gradeColor =
     h.overall_status === "healthy"
       ? "#059669"
@@ -1007,7 +1321,7 @@ export function formatAsAuditHtml(
       <div>
         <h1>Domain Health Audit: ${escapeHtml(report.domain)}</h1>
         <p style="margin:0 0 6px;font-size:14px;">${escapeHtml(h.summary)}</p>
-        <div class="meta">Queried: ${escapeHtml(report.queried_at)} · Spam Status: ${escapeHtml(h.spam_status.toUpperCase())} (${h.blacklists_listed}/${h.blacklists_checked} blacklists listed) · Open Ports: ${report.ports.open_count}/${report.ports.total_checked}</div>
+        <div class="meta">Queried: ${escapeHtml(report.queried_at)} · Spam Status: ${escapeHtml(h.spam_status.toUpperCase())} (${h.blacklists_listed}/${h.blacklists_checked} blacklists listed) · Open Ports: ${report.ports.open_count}/${report.ports.total_checked}${reputationReport ? ` · Reputation: ${escapeHtml(reputationReport.grade)} (${reputationReport.score}/100 ${escapeHtml(reputationReport.verdict)})` : ""}</div>
       </div>
     </div>
 
@@ -1021,6 +1335,8 @@ export function formatAsAuditHtml(
     </table>
 
     ${socialSectionHtml}
+
+    ${reputationReport ? renderReputationHtmlSection(reputationReport, "audit") : ""}
 
     <h2>How to Improve (${suggestions.length} prioritized recommendation${suggestions.length === 1 ? "" : "s"})</h2>
     ${actionHtml}
@@ -1145,6 +1461,7 @@ export interface ClientReportBranding {
   includeTls: boolean;
   includeSeo: boolean;
   includePerformance: boolean;
+  includeReputation: boolean;
   includeRemediation: boolean;
 }
 
@@ -1166,6 +1483,7 @@ export const DEFAULT_CLIENT_BRANDING: ClientReportBranding = {
   includeTls: true,
   includeSeo: true,
   includePerformance: true,
+  includeReputation: true,
   includeRemediation: true,
 };
 
@@ -1194,6 +1512,7 @@ export function formatExecutiveClientHtml(
   perfReport?: PerformanceAuditReport | null,
   complianceReport?: SiteComplianceReport | null,
   crawlReport?: LinkCrawlReport | null,
+  reputationReport?: DomainReputationReport | null,
 ): string {
   const accent = /^#[0-9a-fA-F]{6}$/.test(branding.accentColor)
     ? branding.accentColor
@@ -1210,7 +1529,17 @@ export function formatExecutiveClientHtml(
     perfReport,
     complianceReport,
     crawlReport,
+    reputationReport,
   );
+  const activeByokCount = reputationReport
+    ? [
+        reputationReport.virustotal.configured,
+        reputationReport.google_safebrowsing.configured,
+        reputationReport.abuseipdb.configured,
+        reputationReport.urlscan.configured ||
+          reputationReport.urlscan.total_scans > 0,
+      ].filter(Boolean).length
+    : 0;
 
   const gradeColor =
     h.overall_status === "healthy"
@@ -1337,7 +1666,7 @@ export function formatExecutiveClientHtml(
   }
   .grade-letter { font-size: 28px; font-weight: 800; line-height: 1; }
   .grade-score { font-size: 11px; font-weight: 700; margin-top: 3px; }
-  .kpi-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-bottom: 18px; }
+  .kpi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px; margin-bottom: 18px; }
   .kpi { border: 1px solid #e2e8f0; border-radius: 8px; padding: 10px 12px; background: #fff; }
   .kpi-label { font-size: 10px; text-transform: uppercase; letter-spacing: 0.05em; color: #64748b; }
   .kpi-val { font-size: 15px; font-weight: 700; margin-top: 3px; color: #0f172a; }
@@ -1433,6 +1762,15 @@ export function formatExecutiveClientHtml(
       <div class="kpi-val">${seoReport && !seoReport.error ? `${escapeHtml(seoReport.grade)} · ${seoReport.score}/100` : report.website.http_status ? `HTTP ${report.website.http_status}` : "N/A"}</div>
       <div class="kpi-sub">${report.website.http3_supported ? "HTTP/3 enabled" : `DNSSEC ${report.security.dnssec.status}`}</div>
     </div>
+    ${
+      branding.includeReputation && reputationReport
+        ? `<div class="kpi">
+      <div class="kpi-label">Threat Reputation</div>
+      <div class="kpi-val">${escapeHtml(reputationReport.grade)} · ${reputationReport.score}/100</div>
+      <div class="kpi-sub">${escapeHtml(reputationReport.verdict)} · ${activeByokCount > 0 ? `${activeByokCount} BYOK API${activeByokCount === 1 ? "" : "s"}` : "Protective DNS + Feeds"}</div>
+    </div>`
+        : ""
+    }
   </div>
 
   ${
@@ -1473,6 +1811,12 @@ export function formatExecutiveClientHtml(
         .join("\n")}
     </tbody>
   </table>`
+      : ""
+  }
+
+  ${
+    branding.includeReputation && reputationReport
+      ? renderReputationHtmlSection(reputationReport, "client")
       : ""
   }
 

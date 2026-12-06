@@ -14,6 +14,7 @@ import {
 import { useCallback, useEffect, useState } from "react";
 import {
   checkDomainReputation,
+  computeDomainAgeDays,
   openExternalUrl,
   threatIntelListKeys,
 } from "../lib/api";
@@ -26,18 +27,13 @@ import { ThreatIntelKeysManager } from "./ThreatIntelKeysManager";
 
 interface ReputationPanelProps {
   report: DnsQueryReport;
+  initialReport?: DomainReputationReport | null;
+  onReportLoaded?: (rep: DomainReputationReport) => void;
   onDeepScanIp: (ip: string) => void;
   onNotify: (msg: string) => void;
 }
 
 type RepSubTab = "scan" | "keys";
-
-function computeDomainAgeDays(createdDate?: string | null): number | null {
-  if (!createdDate) return null;
-  const parsed = Date.parse(createdDate);
-  if (!Number.isFinite(parsed)) return null;
-  return Math.max(0, Math.floor((Date.now() - parsed) / 86_400_000));
-}
 
 function verdictStyles(verdict: string): string {
   switch (verdict) {
@@ -54,12 +50,14 @@ function verdictStyles(verdict: string): string {
 
 export function ReputationPanel({
   report,
+  initialReport,
+  onReportLoaded,
   onDeepScanIp,
   onNotify,
 }: ReputationPanelProps) {
   const [subTab, setSubTab] = useState<RepSubTab>("scan");
   const [repReport, setRepReport] = useState<DomainReputationReport | null>(
-    null,
+    initialReport ?? null,
   );
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -86,20 +84,21 @@ export function ReputationPanel({
           forceRefreshFeeds,
         );
         setRepReport(res);
+        onReportLoaded?.(res);
       } catch (err) {
         setError(String(err));
       } finally {
         setLoading(false);
       }
     },
-    [report.domain, report.whois?.created_date],
+    [report.domain, report.whois?.created_date, onReportLoaded],
   );
 
   useEffect(() => {
-    setRepReport(null);
+    setRepReport(initialReport ?? null);
     setError(null);
     void loadKeys();
-  }, [report.domain, loadKeys]);
+  }, [report.domain, initialReport, loadKeys]);
 
   const configuredCount = savedKeys.filter((k) => k.has_key).length;
 

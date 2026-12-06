@@ -581,6 +581,32 @@ export async function threatIntelTestKey(
   });
 }
 
+export function computeDomainAgeDays(createdDate?: string | null): number | null {
+  if (!createdDate) return null;
+  const parsed = Date.parse(createdDate);
+  if (!Number.isFinite(parsed)) return null;
+  return Math.max(0, Math.floor((Date.now() - parsed) / 86_400_000));
+}
+
+export async function fetchReputationIfConfigured(
+  domain: string,
+  createdDate?: string | null,
+): Promise<DomainReputationReport | null> {
+  try {
+    const keys = await threatIntelListKeys();
+    if (!keys.some((k) => k.has_key)) {
+      return null;
+    }
+    return await checkDomainReputation(
+      domain,
+      computeDomainAgeDays(createdDate),
+      false,
+    );
+  } catch {
+    return null;
+  }
+}
+
 export async function saveExport(
   defaultFilename: string,
   extension: string,

@@ -2,6 +2,7 @@ import type {
   CtHistoryReport,
   DnsQueryReport,
   DnsTraceReport,
+  DomainReputationReport,
   EmailDeliverabilityAudit,
   GeoDnsReport,
   IpDeepScanReport,
@@ -32,6 +33,7 @@ export interface CachedSubResults {
   emailAudit?: EmailDeliverabilityAudit;
   geoDns?: GeoDnsReport;
   wellKnown?: WellKnownPolicyReport;
+  reputation?: DomainReputationReport;
 }
 
 export interface CachedDomainEntry {

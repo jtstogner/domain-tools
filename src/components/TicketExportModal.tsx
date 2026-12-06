@@ -11,6 +11,7 @@ import {
 } from "../lib/export";
 import type {
   DnsQueryReport,
+  DomainReputationReport,
   LinkCrawlReport,
   PerformanceAuditReport,
   SeoAuditReport,
@@ -23,6 +24,7 @@ interface TicketExportModalProps {
   perfReport?: PerformanceAuditReport | null;
   complianceReport?: SiteComplianceReport | null;
   crawlReport?: LinkCrawlReport | null;
+  reputationReport?: DomainReputationReport | null;
   onClose: () => void;
   onNotify: (msg: string) => void;
 }
@@ -42,6 +44,7 @@ export function TicketExportModal({
   perfReport,
   complianceReport,
   crawlReport,
+  reputationReport,
   onClose,
   onNotify,
 }: TicketExportModalProps) {
@@ -57,8 +60,16 @@ export function TicketExportModal({
         perfReport,
         complianceReport,
         crawlReport,
+        reputationReport,
       ),
-    [report, seoReport, perfReport, complianceReport, crawlReport],
+    [
+      report,
+      seoReport,
+      perfReport,
+      complianceReport,
+      crawlReport,
+      reputationReport,
+    ],
   );
 
   const output = useMemo(() => {

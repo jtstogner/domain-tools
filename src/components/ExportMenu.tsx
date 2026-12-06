@@ -13,10 +13,15 @@ import {
 import { useEffect, useRef, useState } from "react";
 import type {
   DnsQueryReport,
+  DomainReputationReport,
   PerformanceAuditReport,
   SeoAuditReport,
 } from "../types/dns";
-import { copyToClipboard, saveExport } from "../lib/api";
+import {
+  copyToClipboard,
+  fetchReputationIfConfigured,
+  saveExport,
+} from "../lib/api";
 import {
   formatAsAuditHtml,
   formatAsAuditMarkdown,
@@ -30,6 +35,8 @@ interface ExportMenuProps {
   selectedResolverId: string;
   seoReport?: SeoAuditReport | null;
   perfReport?: PerformanceAuditReport | null;
+  reputationReport?: DomainReputationReport | null;
+  onReputationLoaded?: (rep: DomainReputationReport) => void;
   onOpenClientReport?: () => void;
   onOpenTicketExport?: () => void;
   onNotify: (msg: string) => void;
@@ -40,6 +47,8 @@ export function ExportMenu({
   selectedResolverId,
   seoReport,
   perfReport,
+  reputationReport,
+  onReputationLoaded,
   onOpenClientReport,
   onOpenTicketExport,
   onNotify,
@@ -57,8 +66,20 @@ export function ExportMenu({
     return () => document.removeEventListener("mousedown", onDocClick);
   }, []);
 
+  const resolveReputation = async (): Promise<DomainReputationReport | null> => {
+    if (reputationReport) return reputationReport;
+    const fetched = await fetchReputationIfConfigured(
+      report.domain,
+      report.whois?.created_date,
+    );
+    if (fetched) onReputationLoaded?.(fetched);
+    return fetched;
+  };
+
   const handleSave = async (ext: "json" | "csv" | "zone" | "md" | "html") => {
     setOpen(false);
+    const rep =
+      ext === "md" || ext === "html" ? await resolveReputation() : null;
     const content =
       ext === "json"
         ? formatAsJson(report)
@@ -67,8 +88,8 @@ export function ExportMenu({
           : ext === "zone"
             ? formatAsZoneFile(report, selectedResolverId)
             : ext === "md"
-              ? formatAsAuditMarkdown(report, seoReport, perfReport)
-              : formatAsAuditHtml(report, seoReport, perfReport);
+              ? formatAsAuditMarkdown(report, seoReport, perfReport, rep)
+              : formatAsAuditHtml(report, seoReport, perfReport, rep);
 
     const filename =
       ext === "md"
@@ -89,11 +110,12 @@ export function ExportMenu({
 
   const handleCopy = async (kind: "zone" | "json" | "md") => {
     setOpen(false);
+    const rep = kind === "md" ? await resolveReputation() : null;
     const content =
       kind === "zone"
         ? formatAsZoneFile(report, selectedResolverId)
         : kind === "md"
-          ? formatAsAuditMarkdown(report, seoReport, perfReport)
+          ? formatAsAuditMarkdown(report, seoReport, perfReport, rep)
           : formatAsJson(report);
     await copyToClipboard(content);
     onNotify(

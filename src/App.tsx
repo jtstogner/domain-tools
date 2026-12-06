@@ -93,6 +93,7 @@ import {
   auditSaveSnapshot,
   checkAppUpdate,
   copyToClipboard,
+  fetchReputationIfConfigured,
   getPublicIp,
   ledgerRecordEvents,
   queryDomain,
@@ -188,6 +189,7 @@ import type {
   AppUpdateInfo,
   BulkDomainResult,
   DnsQueryReport,
+  DomainReputationReport,
   HistoryEntry,
   PublicIpInfo,
   QueryProgressEvent,
@@ -477,6 +479,19 @@ export function App() {
     setIpScanNonce((n) => n + 1);
     setWorkspace("ip-scan");
   }, []);
+
+  const handleReputationLoaded = useCallback(
+    (repRes: DomainReputationReport) => {
+      const targetDomain = report?.domain;
+      if (!targetDomain) return;
+      setActiveSubResults((prev) => ({
+        ...prev,
+        reputation: repRes,
+      }));
+      void saveCachedSubResult(targetDomain, "reputation", repRes);
+    },
+    [report?.domain],
+  );
 
   const refreshPublicIp = useCallback(
     async (opts?: { silent?: boolean }) => {
@@ -1091,14 +1106,18 @@ export function App() {
 
         let savedPath: string | null = null;
         if (job.archiveDir.trim()) {
+          const rep = await fetchReputationIfConfigured(
+            res.domain,
+            res.whois?.created_date,
+          );
           const safeDomain = target.replace(/[^a-zA-Z0-9._-]/g, "_");
           const dateStamp = nowIso.slice(0, 10);
           const ext = job.format === "md" ? "md" : "html";
           const filename = `${safeDomain}-audit-${dateStamp}.${ext}`;
           const content =
             job.format === "md"
-              ? formatAsAuditMarkdown(res)
-              : formatAsAuditHtml(res);
+              ? formatAsAuditMarkdown(res, null, null, rep)
+              : formatAsAuditHtml(res, null, null, rep);
           savedPath = await writeArchiveReport(
             job.archiveDir.trim(),
             filename,
@@ -2102,6 +2121,8 @@ export function App() {
                   selectedResolverId={selectedResolverId}
                   seoReport={activeSubResults.seo}
                   perfReport={activeSubResults.perf}
+                  reputationReport={activeSubResults.reputation}
+                  onReputationLoaded={handleReputationLoaded}
                   onOpenClientReport={() => setClientReportOpen(true)}
                   onOpenTicketExport={() => setTicketModalOpen(true)}
                   onNotify={notify}
@@ -2646,6 +2667,23 @@ export function App() {
                         >
                           <ShieldAlert className="h-3.5 w-3.5" />
                           Reputation
+                          {activeSubResults.reputation && (
+                            <span
+                              className={`rounded-full px-1.5 py-0.2 font-mono text-[10px] font-semibold ${
+                                activeSubResults.reputation.verdict === "Clean"
+                                  ? "bg-emerald-500/20 text-emerald-700 dark:text-emerald-300"
+                                  : activeSubResults.reputation.verdict ===
+                                      "Caution"
+                                    ? "bg-amber-500/20 text-amber-700 dark:text-amber-300"
+                                    : activeSubResults.reputation.verdict ===
+                                        "Suspicious"
+                                      ? "bg-orange-500/20 text-orange-700 dark:text-orange-300"
+                                      : "bg-rose-500/20 text-rose-700 dark:text-rose-300"
+                              }`}
+                            >
+                              {activeSubResults.reputation.grade}
+                            </span>
+                          )}
                         </button>
                         )}
                         {isTabVisible(tabPrefs, "subdomains", activeTab) && (
@@ -3261,6 +3299,8 @@ export function App() {
                           seoReport={activeSubResults.seo}
                           perfReport={activeSubResults.perf}
                           complianceReport={activeSubResults.compliance}
+                          reputationReport={activeSubResults.reputation}
+                          onReputationLoaded={handleReputationLoaded}
                           onOpenTicketExport={() => setTicketModalOpen(true)}
                           onNotify={notify}
                         />
@@ -3282,6 +3322,8 @@ export function App() {
                     {activeTab === "reputation" && (
                       <ReputationPanel
                         report={report}
+                        initialReport={activeSubResults.reputation}
+                        onReportLoaded={handleReputationLoaded}
                         onDeepScanIp={handleDeepScanIp}
                         onNotify={notify}
                       />
@@ -3528,6 +3570,7 @@ export function App() {
           perfReport={activeSubResults.perf}
           complianceReport={activeSubResults.compliance}
           crawlReport={activeSubResults.crawl}
+          reputationReport={activeSubResults.reputation}
           onSeoLoaded={(seoRes) => {
             setActiveSubResults((prev) => ({
               ...prev,
@@ -3535,6 +3578,7 @@ export function App() {
             }));
             void saveCachedSubResult(report.domain, "seo", seoRes);
           }}
+          onReputationLoaded={handleReputationLoaded}
           onClose={() => setClientReportOpen(false)}
           onNotify={notify}
         />
@@ -3547,6 +3591,7 @@ export function App() {
           perfReport={activeSubResults.perf}
           complianceReport={activeSubResults.compliance}
           crawlReport={activeSubResults.crawl}
+          reputationReport={activeSubResults.reputation}
           onClose={() => setTicketModalOpen(false)}
           onNotify={notify}
         />
