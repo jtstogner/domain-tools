@@ -233,6 +233,12 @@ type ActiveTab =
 const HISTORY_KEY = "domain_tools_history_v1";
 const LEGACY_HISTORY_KEY = "dns_verifier_history_v1";
 
+function sortAndCapHistory(entries: HistoryEntry[]): HistoryEntry[] {
+  const pinned = entries.filter((item) => item.pinned === true);
+  const unpinned = entries.filter((item) => item.pinned !== true).slice(0, 25);
+  return [...pinned, ...unpinned];
+}
+
 function loadHistory(): HistoryEntry[] {
   try {
     const raw =
@@ -240,7 +246,7 @@ function loadHistory(): HistoryEntry[] {
       localStorage.getItem(LEGACY_HISTORY_KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
+    return Array.isArray(parsed) ? sortAndCapHistory(parsed) : [];
   } catch {
     return [];
   }
@@ -1585,10 +1591,18 @@ export function App() {
         };
 
         setHistory((prev) => {
-          const next = [
-            entry,
-            ...prev.filter((item) => item.domain !== res.domain),
-          ].slice(0, 25);
+          const existing = prev.find(
+            (item) => item.domain.toLowerCase() === res.domain.toLowerCase(),
+          );
+          const nextEntry: HistoryEntry = existing?.pinned
+            ? { ...entry, pinned: true }
+            : entry;
+          const next = sortAndCapHistory([
+            nextEntry,
+            ...prev.filter(
+              (item) => item.domain.toLowerCase() !== res.domain.toLowerCase(),
+            ),
+          ]);
           localStorage.setItem(HISTORY_KEY, JSON.stringify(next));
           return next;
         });
@@ -1837,9 +1851,44 @@ export function App() {
           });
           notify(`Removed ${targetDomain} from recent lookups`);
         }}
+        onTogglePinHistoryItem={(targetDomain) => {
+          const lower = targetDomain.toLowerCase();
+          const current = history.find(
+            (item) => item.domain.toLowerCase() === lower,
+          );
+          const nowPinned = !(current?.pinned === true);
+          const updated = sortAndCapHistory(
+            history.map((item) =>
+              item.domain.toLowerCase() === lower
+                ? { ...item, pinned: nowPinned ? true : undefined }
+                : item,
+            ),
+          );
+          setHistory(updated);
+          localStorage.setItem(HISTORY_KEY, JSON.stringify(updated));
+          notify(
+            nowPinned
+              ? `Pinned ${targetDomain} in recent lookups`
+              : `Unpinned ${targetDomain}`,
+          );
+        }}
         onClearHistory={() => {
-          setHistory([]);
-          localStorage.removeItem(HISTORY_KEY);
+          const kept = history.filter((item) => item.pinned === true);
+          const removedCount = history.length - kept.length;
+          if (removedCount === 0) {
+            notify("All lookups are pinned — unpin an item to clear");
+            return;
+          }
+          setHistory(kept);
+          if (kept.length === 0) {
+            localStorage.removeItem(HISTORY_KEY);
+            notify("Cleared recent lookups");
+          } else {
+            localStorage.setItem(HISTORY_KEY, JSON.stringify(kept));
+            notify(
+              `Cleared ${removedCount} unpinned lookup${removedCount === 1 ? "" : "s"} (kept ${kept.length} pinned)`,
+            );
+          }
         }}
         cachedDomains={cachedDomainsMap}
         cacheCount={cacheCount}

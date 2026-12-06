@@ -796,6 +796,7 @@ export interface HistoryEntry {
   dkimStatus: DkimCheck["status"];
   dnssecStatus: DnssecCheck["status"];
   totalRecords: number;
+  pinned?: boolean;
 }
 
 export interface StandaloneDnsblReport {
