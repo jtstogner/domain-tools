@@ -60,37 +60,75 @@
 
 ### Home Command Center & Global Command Palette (`Ctrl+K` / `Cmd+K`)
 
-| Unified Home Dashboard | Command Palette |
+| Dark Theme | Light Theme |
 | :---: | :---: |
-| ![Unified Home Dashboard](docs/screenshots/home-dashboard.png) | ![Command Palette](docs/screenshots/command-palette.png) |
+| ![Home Command Center Dark](docs/screenshots/home-dashboard-dark.png) | ![Home Command Center Light](docs/screenshots/home-dashboard-light.png) |
 
-### Domain Health & Provider-Specific Remediation
+| Command Palette (`Ctrl+K` / `Cmd+K`) | Release Update Checker |
+| :---: | :---: |
+| ![Command Palette](docs/screenshots/command-palette.png) | ![Release Update Checker](docs/screenshots/update-checker-modal.png) |
+
+### Domain Inspector (`Dark` & `Light`)
+
+| Dark Theme | Light Theme |
+| :---: | :---: |
+| ![Domain Tools Inspector Dark](docs/screenshots/domain-inspector.png) | ![Domain Tools Inspector Light](docs/screenshots/domain-inspector-light.png) |
+
+### Domain Reputation & BYOK Threat Intelligence
+
+| Dark Theme | Light Theme |
+| :---: | :---: |
+| ![Domain Reputation Dark](docs/screenshots/reputation-scan-dark.png) | ![Domain Reputation Light](docs/screenshots/reputation-scan-light.png) |
+
+| BYOK API Keys & Setup Guide (Dark) | BYOK API Keys & Setup Guide (Light) |
+| :---: | :---: |
+| ![Threat Intel API Keys Dark](docs/screenshots/threat-intel-keys-dark.png) | ![Threat Intel API Keys Light](docs/screenshots/threat-intel-keys-light.png) |
+
+### Branded Executive Client Reports (with Threat Reputation)
+
+| Dark Theme | Light Theme |
+| :---: | :---: |
+| ![Branded Client Audit Report Dark](docs/screenshots/client-report-dark.png) | ![Branded Client Audit Report Light](docs/screenshots/client-report-light.png) |
+
+### Admin Ops Suite (Connected SaaS, NS/AXFR Audit, Staging & CMDB Notes)
+
+| Dark Theme | Light Theme |
+| :---: | :---: |
+| ![Admin Ops Suite Dark](docs/screenshots/admin-ops-dark.png) | ![Admin Ops Suite Light](docs/screenshots/admin-ops-light.png) |
+
+### TLS 1.0–1.3 Protocol Matrix & OCSP / CRL Revocation Audit
+
+| Dark Theme | Light Theme |
+| :---: | :---: |
+| ![TLS Protocol Matrix Dark](docs/screenshots/tls-protocol-matrix-dark.png) | ![TLS Protocol Matrix Light](docs/screenshots/tls-protocol-matrix-light.png) |
+
+### Domain Health, SEO & Social Cards, Performance & Zone IaC Export
+
 ![Domain Health Grade and Remediation](docs/screenshots/domain-health.png)
-
-### SEO & Social Card Previewer + Performance & PageSpeed Insights
 
 | SEO, Open Graph & Social Card Preview | Performance, Asset Weight & PageSpeed Insights |
 | :---: | :---: |
 | ![SEO and Social Preview](docs/screenshots/seo-social.png) | ![Performance and PageSpeed Insights](docs/screenshots/performance-pagespeed.png) |
 
-### DNS IaC Export & Branded Executive Reports
-
-| Terraform HCL & Zone Export | Branded Executive Client Report (HTML / PDF) |
+| Terraform HCL & Zone Export | IP Deep Scan (`1.1.1.1`) |
 | :---: | :---: |
-| ![Zone and Terraform Export](docs/screenshots/zone-iac-export.png) | ![Branded Client Audit Report](docs/screenshots/client-report-modal.png) |
+| ![Zone and Terraform Export](docs/screenshots/zone-iac-export.png) | ![IP Deep Scan](docs/screenshots/ip-deep-scan.png) |
 
-### IP Deep Scan (`1.1.1.1`)
-![IP Deep Scan](docs/screenshots/ip-deep-scan.png)
+### Watchlist, Maintenance Windows, Native OS Alerts & Renewal Calendar
 
-### Watchlist, Renewal Calendar & Webhooks
-
-| Watchlist & Periodic Drift Alerts | Domain & SSL Renewal Calendar (`.ics`) |
+| Dark Theme | Light Theme |
 | :---: | :---: |
-| ![Watchlist Monitoring](docs/screenshots/watchlist.png) | ![Renewal Calendar](docs/screenshots/renewal-calendar.png) |
+| ![Watchlist Monitoring Dark](docs/screenshots/watchlist-dark.png) | ![Watchlist Monitoring Light](docs/screenshots/watchlist-light.png) |
 
-| Webhook Alert Destinations | In-App GitHub Release Update Checker |
+| Domain & SSL Renewal Calendar (`.ics`) | Webhook Alert Destinations |
 | :---: | :---: |
-| ![Webhook Destinations](docs/screenshots/webhooks-modal.png) | ![Release Update Checker](docs/screenshots/update-checker-modal.png) |
+| ![Renewal Calendar](docs/screenshots/renewal-calendar.png) | ![Webhook Destinations](docs/screenshots/webhooks-modal.png) |
+
+### HTTP / CORS & Cache Workbench
+
+| Dark Theme | Light Theme |
+| :---: | :---: |
+| ![HTTP and CORS Workbench Dark](docs/screenshots/http-workbench-dark.png) | ![HTTP and CORS Workbench Light](docs/screenshots/http-workbench-light.png) |
 
 ### Google Analytics 4 Live Map — Dark & Light Themes
 
@@ -104,8 +142,25 @@
 | :---: | :---: |
 | ![GA4 Daily Visitor Activity](docs/screenshots/analytics-daily.png) | ![Google Search Console](docs/screenshots/search-console.png) |
 
-### Live Monitor & Persistent SQLite SLA Archive
 ![Live Monitor and SQLite SLA Archive](docs/screenshots/live-monitor-sla.png)
+
+---
+
+## Threat Intelligence API Keys (BYOK) Setup Guide
+
+Zero-key checks (**Quad9 `9.9.9.9`**, **Cloudflare Security `1.1.1.2`**, **CleanBrowsing `185.228.168.9`**, SQLite-cached **OpenPhish** & **URLhaus** threat feeds, domain age/IDN heuristics, and public **urlscan.io** search) work out of the box with no credentials required.
+
+To add optional BYOK threat intelligence providers:
+
+1. Click **`API Keys`** in the top header bar (or open **Domain Inspector → Reputation → API Keys & Setup Guide**).
+2. Expand **`How to get key`** for any provider and follow its built-in portal link & instructions:
+   - **VirusTotal v3** (free public tier: 500 lookups/day): `https://www.virustotal.com/gui/my-apikey`
+   - **Google Safe Browsing v4** (free Google Cloud API quota): enable *Safe Browsing API* and create an API key under *APIs & Services → Credentials*
+   - **AbuseIPDB v2** (free tier: 1,000 IP checks/day): generate a v2 key under *Account → API*
+   - **urlscan.io** (optional; increases public domain search limits): copy your key from *Settings & API*
+3. Paste the key, click **Save Key**, and click **Test Key** to verify live connectivity.
+
+All keys are stored locally in `analytics.db`, included inside password-encrypted `.dtbackup` archives, and automatically incorporated into generated Audit (`.md` / `.html`), Branded Client (HTML / PDF), Ticket Export, and Scheduled Archive reports.
 
 ---
 
