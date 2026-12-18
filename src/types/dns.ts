@@ -1217,9 +1217,21 @@ export interface AppUpdateInfo {
   release_name: string;
   release_url: string;
   download_url: string | null;
+  asset_name?: string | null;
+  asset_size?: number | null;
+  platform_label?: string;
+  can_auto_install?: boolean;
   published_at: string | null;
   notes: string;
   checked_at: string;
+}
+
+export interface UpdateInstallProgress {
+  stage: "downloading" | "installing" | "restarting" | "error";
+  downloaded_bytes: number;
+  total_bytes: number | null;
+  percent: number | null;
+  message: string;
 }
 
 export interface CrawledLinkItem {

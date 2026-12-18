@@ -537,6 +537,16 @@ pub async fn check_app_update(
 }
 
 #[tauri::command]
+pub async fn install_app_update(
+    app: tauri::AppHandle,
+    state: State<'_, AnalyticsState>,
+    download_url: Option<String>,
+    asset_name: Option<String>,
+) -> Result<(), String> {
+    crate::updater::download_and_install_update(app, &state.http, download_url, asset_name).await
+}
+
+#[tauri::command]
 pub async fn open_external_url(url: String) -> Result<(), String> {
     crate::updater::open_external_url_in_browser(&url)
 }

@@ -1,15 +1,18 @@
+import { listen } from "@tauri-apps/api/event";
 import {
   CheckCircle2,
   Download,
   ExternalLink,
   Loader2,
+  PackageCheck,
   RefreshCw,
+  RotateCw,
   Sparkles,
   X,
 } from "lucide-react";
-import { useState } from "react";
-import { openExternalUrl } from "../lib/api";
-import type { AppUpdateInfo } from "../types/dns";
+import { useEffect, useState } from "react";
+import { installAppUpdate, openExternalUrl } from "../lib/api";
+import type { AppUpdateInfo, UpdateInstallProgress } from "../types/dns";
 
 interface UpdateModalProps {
   info: AppUpdateInfo | null;
@@ -17,6 +20,17 @@ interface UpdateModalProps {
   error: string | null;
   onCheckAgain: () => void;
   onClose: () => void;
+}
+
+function formatBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return "0 MB";
+  const mb = bytes / (1024 * 1024);
+  if (mb >= 1) return `${mb.toFixed(1)} MB`;
+  return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+}
+
+function isTauriRuntime(): boolean {
+  return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 }
 
 export function UpdateModal({
@@ -27,6 +41,39 @@ export function UpdateModal({
   onClose,
 }: UpdateModalProps) {
   const [openError, setOpenError] = useState<string | null>(null);
+  const [installing, setInstalling] = useState(false);
+  const [progress, setProgress] = useState<UpdateInstallProgress | null>(null);
+
+  useEffect(() => {
+    if (!isTauriRuntime()) return;
+    let unlisten: (() => void) | undefined;
+    let active = true;
+
+    listen<UpdateInstallProgress>("update-install-progress", (event) => {
+      if (!active) return;
+      const p = event.payload;
+      setProgress(p);
+      if (p.stage === "error") {
+        setInstalling(false);
+        setOpenError(p.message);
+      }
+    })
+      .then((fn) => {
+        if (active) {
+          unlisten = fn;
+        } else {
+          fn();
+        }
+      })
+      .catch(() => {
+        // Non-fatal in non-Tauri contexts
+      });
+
+    return () => {
+      active = false;
+      if (unlisten) unlisten();
+    };
+  }, []);
 
   const handleOpenUrl = async (url: string) => {
     setOpenError(null);
@@ -36,6 +83,37 @@ export function UpdateModal({
       setOpenError(`Unable to open browser: ${String(err)}`);
     }
   };
+
+  const handleInstallUpdate = async () => {
+    if (!info?.download_url || installing) return;
+    setOpenError(null);
+    setInstalling(true);
+    setProgress({
+      stage: "downloading",
+      downloaded_bytes: 0,
+      total_bytes: info.asset_size ?? null,
+      percent: 0,
+      message: `Downloading ${info.asset_name || "installer"}...`,
+    });
+    try {
+      await installAppUpdate(info.download_url, info.asset_name ?? null);
+    } catch (err) {
+      setInstalling(false);
+      setOpenError(String(err));
+    }
+  };
+
+  const canAutoInstall = Boolean(
+    info?.update_available &&
+      info?.download_url &&
+      info?.can_auto_install !== false,
+  );
+  const busyInstalling =
+    installing ||
+    progress?.stage === "downloading" ||
+    progress?.stage === "installing" ||
+    progress?.stage === "restarting";
+
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs">
       <div className="flex max-h-[85vh] w-full max-w-lg flex-col overflow-hidden rounded-xl border border-line bg-surface shadow-2xl">
@@ -49,7 +127,8 @@ export function UpdateModal({
           <button
             type="button"
             onClick={onClose}
-            className="rounded-lg p-1 text-ink-muted hover:text-ink"
+            disabled={busyInstalling}
+            className="rounded-lg p-1 text-ink-muted hover:text-ink disabled:cursor-not-allowed disabled:opacity-40"
             aria-label="Close update modal"
           >
             <X className="h-4 w-4" />
@@ -91,6 +170,23 @@ export function UpdateModal({
                 </div>
               </div>
 
+              {(info.platform_label || info.asset_name) && (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-line bg-surface-alt/40 px-3 py-2 text-[11px]">
+                  <span className="inline-flex items-center gap-1.5 text-ink-secondary">
+                    <PackageCheck className="h-3.5 w-3.5 text-sky-600 dark:text-sky-400" />
+                    <span className="font-medium">
+                      {info.platform_label || "Detected Platform"}
+                    </span>
+                  </span>
+                  {info.asset_name && (
+                    <span className="font-mono text-[10.5px] text-ink-muted">
+                      {info.asset_name}
+                      {info.asset_size ? ` · ${formatBytes(info.asset_size)}` : ""}
+                    </span>
+                  )}
+                </div>
+              )}
+
               {info.update_available ? (
                 <div className="rounded-lg border border-emerald-500/40 bg-emerald-500/10 p-3 text-emerald-800 dark:text-emerald-200">
                   <div className="font-semibold">
@@ -102,6 +198,11 @@ export function UpdateModal({
                       {new Date(info.published_at).toLocaleDateString()}
                     </div>
                   )}
+                  <div className="mt-1.5 text-[11px] opacity-90">
+                    Click <strong>Install &amp; Restart</strong> to download the
+                    installer for your system, install the update, and relaunch
+                    automatically.
+                  </div>
                 </div>
               ) : (
                 <div className="flex items-center gap-2 rounded-lg border border-line bg-surface-alt/50 p-3 text-ink-secondary">
@@ -109,6 +210,47 @@ export function UpdateModal({
                   <span>
                     You are on the latest release (v{info.current_version}).
                   </span>
+                </div>
+              )}
+
+              {progress && progress.stage !== "error" && (
+                <div className="space-y-2 rounded-lg border border-sky-500/35 bg-sky-500/10 p-3">
+                  <div className="flex items-center justify-between gap-2 text-[11px] font-medium text-sky-800 dark:text-sky-200">
+                    <span className="inline-flex items-center gap-1.5">
+                      {progress.stage === "restarting" ? (
+                        <RotateCw className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      )}
+                      {progress.message}
+                    </span>
+                    {progress.percent != null && (
+                      <span className="font-mono font-semibold">
+                        {progress.percent}%
+                      </span>
+                    )}
+                  </div>
+                  <div className="h-2 w-full overflow-hidden rounded-full bg-sky-950/15 dark:bg-sky-100/15">
+                    <div
+                      className={`h-full rounded-full bg-sky-500 transition-all duration-150 ${
+                        progress.percent == null || progress.stage === "installing"
+                          ? "animate-pulse"
+                          : ""
+                      }`}
+                      style={{
+                        width: `${progress.percent ?? (progress.stage === "installing" ? 100 : 35)}%`,
+                      }}
+                    />
+                  </div>
+                  {progress.stage === "downloading" &&
+                    progress.downloaded_bytes > 0 && (
+                      <div className="font-mono text-[10.5px] text-sky-700/90 dark:text-sky-300/90">
+                        {formatBytes(progress.downloaded_bytes)}
+                        {progress.total_bytes
+                          ? ` / ${formatBytes(progress.total_bytes)}`
+                          : ""}
+                      </div>
+                    )}
                 </div>
               )}
 
@@ -134,7 +276,7 @@ export function UpdateModal({
           <button
             type="button"
             onClick={onCheckAgain}
-            disabled={checking}
+            disabled={checking || busyInstalling}
             className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-surface px-3 py-1.5 text-xs font-medium text-ink-secondary hover:text-ink disabled:opacity-60"
           >
             {checking ? (
@@ -145,12 +287,13 @@ export function UpdateModal({
             Check Again
           </button>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             {info && (
               <button
                 type="button"
+                disabled={busyInstalling}
                 onClick={() => void handleOpenUrl(info.release_url)}
-                className="inline-flex items-center gap-1 rounded-lg border border-line bg-surface px-3 py-1.5 text-xs font-medium text-ink-secondary hover:text-ink"
+                className="inline-flex items-center gap-1 rounded-lg border border-line bg-surface px-3 py-1.5 text-xs font-medium text-ink-secondary hover:text-ink disabled:opacity-50"
               >
                 Release Page
                 <ExternalLink className="h-3 w-3" />
@@ -159,11 +302,31 @@ export function UpdateModal({
             {info?.download_url && (
               <button
                 type="button"
+                disabled={busyInstalling}
                 onClick={() => void handleOpenUrl(info.download_url!)}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-sky-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-sky-500"
+                className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition disabled:opacity-50 ${
+                  canAutoInstall
+                    ? "border border-line bg-surface text-ink-secondary hover:text-ink"
+                    : "bg-sky-600 font-semibold text-white hover:bg-sky-500"
+                }`}
               >
                 <Download className="h-3.5 w-3.5" />
-                Download Installer
+                {canAutoInstall ? "Browser" : "Download Installer"}
+              </button>
+            )}
+            {canAutoInstall && (
+              <button
+                type="button"
+                disabled={busyInstalling}
+                onClick={() => void handleInstallUpdate()}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-1.5 text-xs font-semibold text-white transition hover:bg-emerald-500 disabled:opacity-60"
+              >
+                {busyInstalling ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <RotateCw className="h-3.5 w-3.5" />
+                )}
+                {busyInstalling ? "Updating..." : "Install & Restart"}
               </button>
             )}
           </div>

@@ -277,6 +277,16 @@ export async function checkAppUpdate(): Promise<AppUpdateInfo> {
   return invoke<AppUpdateInfo>("check_app_update");
 }
 
+export async function installAppUpdate(
+  downloadUrl?: string | null,
+  assetName?: string | null,
+): Promise<void> {
+  return invoke<void>("install_app_update", {
+    downloadUrl: downloadUrl?.trim() || null,
+    assetName: assetName?.trim() || null,
+  });
+}
+
 export async function openExternalUrl(url: string): Promise<void> {
   const trimmed = url.trim();
   if (!/^https?:\/\//i.test(trimmed)) return;

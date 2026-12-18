@@ -180,7 +180,8 @@ pub fn run() {
             commands::threat_intel_list_keys,
             commands::threat_intel_save_key,
             commands::threat_intel_delete_key,
-            commands::threat_intel_test_key
+            commands::threat_intel_test_key,
+            commands::install_app_update
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
